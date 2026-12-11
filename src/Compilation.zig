@@ -429,7 +429,7 @@ pub const Path = struct {
             .build_root => dirs.build_root.handle,
         };
         if (p.sub_path.len == 0) return .{ dir, "." };
-        assert(!fs.path.isAbsolute(p.sub_path));
+        assert(fs.path.isRelative(p.sub_path));
         return .{ dir, p.sub_path };
     }
 
@@ -465,7 +465,7 @@ pub const Path = struct {
     fn absToCwdRelative(sub_path: []const u8, cwd_path: []const u8) []const u8 {
         if (builtin.target.os.tag == .wasi) {
             if (sub_path.len == 0) return "";
-            assert(!fs.path.isAbsolute(sub_path));
+            assert(fs.path.isRelative(sub_path));
             return sub_path;
         }
         assert(fs.path.isAbsolute(sub_path));
@@ -620,7 +620,7 @@ pub const Path = struct {
                 };
             },
         };
-        assert(!fs.path.isAbsolute(p.sub_path));
+        assert(fs.path.isRelative(p.sub_path));
         return .{
             .root_dir = root_dir,
             .sub_path = p.sub_path,

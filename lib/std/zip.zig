@@ -165,14 +165,12 @@ pub const EndRecord = extern struct {
 };
 
 fn isBadFilename(filename: []const u8) bool {
-    if (filename.len == 0 or filename[0] == '/')
+    if (filename.len == 0 or !Io.Dir.path.isRelative(filename))
         return true;
 
     var it = std.mem.splitScalar(u8, filename, '/');
     while (it.next()) |part| {
         if (std.mem.eql(u8, part, ".."))
-            return true;
-        if (builtin.os.tag == .windows and Io.Dir.path.getWin32PathType(u8, part) != .relative)
             return true;
     }
 

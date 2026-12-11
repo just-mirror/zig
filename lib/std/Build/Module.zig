@@ -366,11 +366,8 @@ pub fn addCSourceFiles(m: *Module, options: AddCSourceFilesOptions) void {
     const arena = graph.arena;
 
     for (options.files) |path| {
-        if (std.fs.path.isAbsolute(path)) {
-            std.debug.panic(
-                "file paths added with 'addCSourceFiles' must be relative, found absolute path '{s}'",
-                .{path},
-            );
+        if (!std.fs.path.isRelative(path)) {
+            std.debug.panic("non-relative C source file path: {q}", .{path});
         }
     }
 

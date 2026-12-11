@@ -19,7 +19,7 @@ const builtin = @import("builtin");
 
 const std = @import("std");
 const Io = std.Io;
-const assert = std.debug.assert;
+const assert = std.lang.assert;
 const testing = std.testing;
 const Allocator = std.mem.Allocator;
 const mem = std.mem;
@@ -796,7 +796,7 @@ fn extractInner(
 fn createDirAndFile(io: Io, dir: Io.Dir, file_name: []const u8, permissions: Io.File.Permissions) !Io.File {
     const fs_file = dir.createFile(io, file_name, .{ .exclusive = true, .permissions = permissions }) catch |err| {
         if (err == error.FileNotFound) {
-            if (std.fs.path.dirname(file_name)) |dir_name| {
+            if (Io.Dir.path.dirname(file_name)) |dir_name| {
                 try dir.createDirPath(io, dir_name);
                 return try dir.createFile(io, file_name, .{ .exclusive = true, .permissions = permissions });
             }
@@ -810,7 +810,7 @@ fn createDirAndFile(io: Io, dir: Io.Dir, file_name: []const u8, permissions: Io.
 fn createDirAndSymlink(io: Io, dir: Io.Dir, link_name: []const u8, file_name: []const u8) !void {
     dir.symLink(io, link_name, file_name, .{}) catch |err| {
         if (err == error.FileNotFound) {
-            if (std.fs.path.dirname(file_name)) |dir_name| {
+            if (Io.Dir.path.dirname(file_name)) |dir_name| {
                 try dir.createDirPath(io, dir_name);
                 return try dir.symLink(io, link_name, file_name, .{});
             }
@@ -819,19 +819,22 @@ fn createDirAndSymlink(io: Io, dir: Io.Dir, link_name: []const u8, file_name: []
     };
 }
 
-const path_separators = "/" ++ Io.Dir.path.sep_str;
-
+/// Converts a path from the tarball, which always uses '/' path separators, into a native path.
+///
+/// Returns `error.Invalid` if it would return a non-relative path, or if it would return a path
+/// outside the stripped prefix.
 fn sanitizePath(buffer: []u8, path: []const u8, strip_components: u32) error{Invalid}!usize {
-    if (path.len == 0 or mem.findScalar(u8, path_separators, path[0]) != null) return error.Invalid;
+    if (path.len == 0 or path[0] == '/') return error.Invalid;
+
     var i: usize = 0;
     var c = strip_components;
-    var it = mem.tokenizeAny(u8, path, path_separators);
+    var it = mem.tokenizeScalar(u8, path, '/');
     while (it.next()) |component| {
         if (mem.eql(u8, component, ".")) continue;
         if (mem.eql(u8, component, "..")) {
             if (i == 0) return error.Invalid;
             while (true) {
-                const ends_with_slash = buffer[i - 1] == '/';
+                const ends_with_slash = buffer[i - 1] == Io.Dir.path.sep;
                 i -= 1;
                 if (ends_with_slash or i == 0) break;
             }
@@ -842,32 +845,33 @@ fn sanitizePath(buffer: []u8, path: []const u8, strip_components: u32) error{Inv
             continue;
         }
         if (i > 0) {
-            buffer[i] = '/';
+            buffer[i] = Io.Dir.path.sep;
             i += 1;
         }
         @memcpy(buffer[i..][0..component.len], component);
         i += component.len;
     }
     if (c > 0) return error.Invalid;
-    if (builtin.os.tag == .windows and Io.Dir.path.getWin32PathType(u8, buffer[0..i]) != .relative)
-        return error.Invalid;
+    if (!Io.Dir.path.isRelative(buffer[0..i])) return error.Invalid;
     return i;
 }
 
+/// Returns `error.TarLinkTargetOutsideStrippedPrefix` if following `link_name` would resolve to a
+/// path outside the prefix, based on the target operating system.
+///
+/// `file_name` is already sanitized and converted to canonical path separators.
 fn validateLinkName(file_name: []const u8, link_name: []const u8) error{TarLinkTargetOutsideStrippedPrefix}!void {
-    if (mem.startsWith(u8, link_name, "/")) return error.TarLinkTargetOutsideStrippedPrefix;
-    if (builtin.os.tag == .windows and Io.Dir.path.getWin32PathType(u8, link_name) != .relative)
-        return error.TarLinkTargetOutsideStrippedPrefix;
+    if (!Io.Dir.path.isRelative(link_name)) return error.TarLinkTargetOutsideStrippedPrefix;
 
     // Count the number of components of file_name which is where the link starts from.
     var n: usize = 0;
     {
-        var it = mem.tokenizeScalar(u8, file_name, '/');
+        var it = mem.tokenizeScalar(u8, file_name, Io.Dir.path.sep);
         while (it.next() != null) n += 1;
         assert(n != 0); // Caught by file path sanitization.
     }
 
-    var it = mem.tokenizeAny(u8, link_name, path_separators);
+    var it = mem.tokenizeAny(u8, link_name, Io.Dir.path.separators);
     while (it.next()) |component| {
         if (mem.eql(u8, component, ".")) {
             continue;
@@ -1171,9 +1175,9 @@ test extract {
 }
 
 fn normalizePath(bytes: []u8) []u8 {
-    const canonical_sep = std.fs.path.sep_posix;
-    if (std.fs.path.sep == canonical_sep) return bytes;
-    mem.replaceScalar(u8, bytes, std.fs.path.sep, canonical_sep);
+    const canonical_sep = Io.Dir.path.sep_posix;
+    if (Io.Dir.path.sep == canonical_sep) return bytes;
+    mem.replaceScalar(u8, bytes, Io.Dir.path.sep, canonical_sep);
     return bytes;
 }
 

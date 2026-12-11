@@ -2255,7 +2255,7 @@ pub fn resolveInputs(
                 const query = name_query.query;
 
                 // Checked in the first pass in `main.zig` while looking for libc libraries.
-                assert(!fs.path.isAbsolute(name_query.name));
+                assert(fs.path.isRelative(name_query.name));
 
                 checked_paths.clearRetainingCapacity();
 

@@ -1285,7 +1285,7 @@ pub fn addCheckFile(
 
 /// References a file or directory relative to the source root.
 pub fn path(b: *Build, sub_path: []const u8) LazyPath {
-    if (fs.path.isAbsolute(sub_path)) {
+    if (!fs.path.isRelative(sub_path)) {
         panic("sub_path is expected to be relative to the build root, but was this absolute path: {q}. Absolute paths can cause problems but can be created via Graph.cwdRelativePath", .{sub_path});
     }
     return .{ .src_path = .{
@@ -2207,7 +2207,7 @@ pub const LazyPath = union(enum) {
                     // - rel_path was relative, and is now ""
                     // In either case, the build script tried to go too far
                     // and we should panic.
-                    if (fs.path.isAbsolute(rel_path)) {
+                    if (!fs.path.isRelative(rel_path)) {
                         dumpBadDirnameHelp(null, null,
                             \\dirname() attempted to traverse outside the root.
                             \\No more directories left to go up.

@@ -600,7 +600,7 @@ pub fn run(f: *Fetch) RunError!void {
 
     const remote = switch (f.location) {
         .relative_path => |pkg_root| {
-            if (fs.path.isAbsolute(pkg_root.sub_path)) return f.fail(
+            if (!fs.path.isRelative(pkg_root.sub_path)) return f.fail(
                 f.locationTok(),
                 try eb.addString("expected path relative to build root; found absolute path"),
             );

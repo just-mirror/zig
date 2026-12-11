@@ -14,6 +14,7 @@
 
 const builtin = @import("builtin");
 const native_os = builtin.target.os.tag;
+const is_windows = native_os == .windows;
 
 const std = @import("../std.zig");
 const assert = std.debug.assert;
@@ -23,23 +24,32 @@ const Allocator = std.mem.Allocator;
 const eqlIgnoreCaseWtf8 = std.os.windows.eqlIgnoreCaseWtf8;
 const eqlIgnoreCaseWtf16 = std.os.windows.eqlIgnoreCaseWtf16;
 
-pub const sep_windows: u8 = '\\';
-pub const sep_posix: u8 = '/';
-pub const sep = switch (native_os) {
+/// The preferred path separator for the current operating system, as a single byte.
+pub const sep: u8 = switch (native_os) {
     .windows, .uefi => sep_windows,
     else => sep_posix,
 };
+pub const sep_windows: u8 = '\\';
+pub const sep_posix: u8 = '/';
 
-pub const sep_str_windows = "\\";
-pub const sep_str_posix = "/";
-pub const sep_str = switch (native_os) {
+/// The preferred path separator for the current operating system, as a pointer to an array.
+pub const sep_str: *const [1]u8 = switch (native_os) {
     .windows, .uefi => sep_str_windows,
     else => sep_str_posix,
 };
+pub const sep_str_windows = "\\";
+pub const sep_str_posix = "/";
 
-pub const delimiter_windows: u8 = ';';
-pub const delimiter_posix: u8 = ':';
-pub const delimiter = if (native_os == .windows) delimiter_windows else delimiter_posix;
+/// The set of path separators that the current operating system recognizes.
+pub const separators = switch (native_os) {
+    .windows => "/\\",
+    .uefi => "\\",
+    else => "/",
+};
+
+test separators {
+    for (separators) |s| try testing.expect(isSep(s));
+}
 
 /// Returns if the given byte is a valid path separator
 pub fn isSep(byte: u8) bool {
@@ -49,6 +59,10 @@ pub fn isSep(byte: u8) bool {
         else => byte == '/',
     };
 }
+
+pub const delimiter: u8 = if (is_windows) delimiter_windows else delimiter_posix;
+pub const delimiter_windows: u8 = ';';
+pub const delimiter_posix: u8 = ':';
 
 pub const PathType = enum {
     windows,
@@ -263,62 +277,127 @@ test join {
     }
 }
 
-pub fn isAbsoluteZ(path_c: [*:0]const u8) bool {
-    if (native_os == .windows) {
-        return isAbsoluteWindowsZ(path_c);
+pub fn isAbsoluteZ(path: [*:0]const u8) bool {
+    if (is_windows) {
+        return isAbsoluteWindowsZ(path);
     } else {
-        return isAbsolutePosixZ(path_c);
+        return isAbsolutePosixZ(path);
     }
 }
 
+/// Returns `true` for unambiguously absolute paths.
+///
+/// On Windows there exists some certain kinds of paths which are neither fully absolute nor fully
+/// relative.
+///
+/// Related:
+/// * `isRelative`
+/// * `WindowsCategory`
 pub fn isAbsolute(path: []const u8) bool {
-    if (native_os == .windows) {
+    if (is_windows) {
         return isAbsoluteWindows(path);
     } else {
         return isAbsolutePosix(path);
     }
 }
 
-fn isAbsoluteWindowsImpl(comptime T: type, path: []const T) bool {
-    return switch (getWin32PathType(T, path)) {
+pub fn isRelativeZ(path: [*:0]const u8) bool {
+    if (is_windows) {
+        return isRelativeWindowsZ(path);
+    } else {
+        return isRelativePosixZ(path);
+    }
+}
+
+/// Returns `true` for unambiguously relative paths.
+///
+/// On Windows there exists some certain kinds of paths which are neither fully absolute nor fully
+/// relative.
+///
+/// Related:
+/// * `isAbsolute`
+/// * `WindowsCategory`
+pub fn isRelative(path: []const u8) bool {
+    if (is_windows) {
+        return isRelativeWindows(path);
+    } else {
+        return isRelativePosix(path);
+    }
+}
+
+fn isAbsoluteWindowsGeneric(comptime T: type, path: []const T) bool {
+    return switch (categorizeWindows(T, path)) {
         // Unambiguously absolute
         .drive_absolute, .unc_absolute, .local_device, .root_local_device => true,
         // Unambiguously relative
         .relative => false,
-        // Ambiguous, more absolute than relative
-        .rooted => true,
-        // Ambiguous, more relative than absolute
-        .drive_relative => false,
+        // Ambiguous
+        .rooted, .drive_relative => false,
+    };
+}
+
+fn isRelativeWindowsGeneric(comptime T: type, path: []const T) bool {
+    return switch (categorizeWindows(T, path)) {
+        // Unambiguously absolute
+        .drive_absolute, .unc_absolute, .local_device, .root_local_device => false,
+        // Unambiguously relative
+        .relative => true,
+        // Ambiguous
+        .rooted, .drive_relative => false,
     };
 }
 
 pub fn isAbsoluteWindows(path: []const u8) bool {
-    return isAbsoluteWindowsImpl(u8, path);
+    return isAbsoluteWindowsGeneric(u8, path);
 }
 
 pub fn isAbsoluteWindowsW(path_w: [*:0]const u16) bool {
-    return isAbsoluteWindowsImpl(u16, mem.sliceTo(path_w, 0));
+    return isAbsoluteWindowsGeneric(u16, mem.sliceTo(path_w, 0));
 }
 
 pub fn isAbsoluteWindowsWtf16(path: []const u16) bool {
-    return isAbsoluteWindowsImpl(u16, path);
+    return isAbsoluteWindowsGeneric(u16, path);
 }
 
-pub fn isAbsoluteWindowsZ(path_c: [*:0]const u8) bool {
-    return isAbsoluteWindowsImpl(u8, mem.sliceTo(path_c, 0));
+pub fn isAbsoluteWindowsZ(path: [*:0]const u8) bool {
+    return isAbsoluteWindowsGeneric(u8, mem.sliceTo(path, 0));
+}
+
+pub fn isRelativeWindows(path: []const u8) bool {
+    return isRelativeWindowsGeneric(u8, path);
+}
+
+pub fn isRelativeWindowsW(path_w: [*:0]const u16) bool {
+    return isRelativeWindowsGeneric(u16, mem.sliceTo(path_w, 0));
+}
+
+pub fn isRelativeWindowsWtf16(path: []const u16) bool {
+    return isRelativeWindowsGeneric(u16, path);
+}
+
+pub fn isRelativeWindowsZ(path: [*:0]const u8) bool {
+    return isRelativeWindowsGeneric(u8, mem.sliceTo(path, 0));
 }
 
 pub fn isAbsolutePosix(path: []const u8) bool {
     return path.len > 0 and path[0] == sep_posix;
 }
 
-pub fn isAbsolutePosixZ(path_c: [*:0]const u8) bool {
-    return isAbsolutePosix(mem.sliceTo(path_c, 0));
+pub fn isAbsolutePosixZ(path: [*:0]const u8) bool {
+    return isAbsolutePosix(mem.sliceTo(path, 0));
+}
+
+pub fn isRelativePosix(path: []const u8) bool {
+    return !isAbsolutePosix(path);
+}
+
+pub fn isRelativePosixZ(path: [*:0]const u8) bool {
+    return !isAbsolutePosixZ(path);
 }
 
 test isAbsoluteWindows {
     try testIsAbsoluteWindows("", false);
-    try testIsAbsoluteWindows("/", true);
+    try testIsAbsoluteWindows("/", false);
     try testIsAbsoluteWindows("//", true);
     try testIsAbsoluteWindows("//server", true);
     try testIsAbsoluteWindows("//server/file", true);
@@ -339,7 +418,33 @@ test isAbsoluteWindows {
     try testIsAbsoluteWindows("\u{10000}:\\", false);
     try testIsAbsoluteWindows("directory/directory", false);
     try testIsAbsoluteWindows("directory\\directory", false);
-    try testIsAbsoluteWindows("/usr/local", true);
+    try testIsAbsoluteWindows("/usr/local", false);
+}
+
+test isRelativeWindows {
+    try testIsRelativeWindows("", true);
+    try testIsRelativeWindows("/", false);
+    try testIsRelativeWindows("//", false);
+    try testIsRelativeWindows("//server", false);
+    try testIsRelativeWindows("//server/file", false);
+    try testIsRelativeWindows("\\\\server\\file", false);
+    try testIsRelativeWindows("\\\\server", false);
+    try testIsRelativeWindows("\\\\", false);
+    try testIsRelativeWindows("c", true);
+    try testIsRelativeWindows("c:", false);
+    try testIsRelativeWindows("c:\\", false);
+    try testIsRelativeWindows("c:/", false);
+    try testIsRelativeWindows("c://", false);
+    try testIsRelativeWindows("C:/Users/", false);
+    try testIsRelativeWindows("C:\\Users\\", false);
+    try testIsRelativeWindows("C:cwd/another", false);
+    try testIsRelativeWindows("C:cwd\\another", false);
+    try testIsRelativeWindows("λ:\\", false);
+    try testIsRelativeWindows("λ:", false);
+    try testIsRelativeWindows("\u{10000}:\\", true);
+    try testIsRelativeWindows("directory/directory", true);
+    try testIsRelativeWindows("directory\\directory", true);
+    try testIsRelativeWindows("/usr/local", false);
 }
 
 test isAbsolutePosix {
@@ -356,6 +461,14 @@ fn testIsAbsoluteWindows(path: []const u8, expected_result: bool) !void {
     defer std.testing.allocator.free(path_w);
     try testing.expectEqual(expected_result, isAbsoluteWindowsW(path_w));
     try testing.expectEqual(expected_result, isAbsoluteWindowsWtf16(path_w));
+}
+
+fn testIsRelativeWindows(path: []const u8, expected_result: bool) !void {
+    try testing.expectEqual(expected_result, isRelativeWindows(path));
+    const path_w = try std.unicode.wtf8ToWtf16LeAllocZ(std.testing.allocator, path);
+    defer std.testing.allocator.free(path_w);
+    try testing.expectEqual(expected_result, isRelativeWindowsW(path_w));
+    try testing.expectEqual(expected_result, isRelativeWindowsWtf16(path_w));
 }
 
 fn testIsAbsolutePosix(path: []const u8, expected_result: bool) !void {
@@ -514,13 +627,13 @@ test parsePathPosix {
 
 pub fn WindowsPath2(comptime T: type) type {
     return struct {
-        kind: Win32PathType,
+        kind: WindowsCategory,
         root: []const T,
     };
 }
 
 pub fn parsePathWindows(comptime T: type, path: []const T) WindowsPath2(T) {
-    const kind = getWin32PathType(T, path);
+    const kind = categorizeWindows(T, path);
     const root = root: switch (kind) {
         .drive_absolute, .drive_relative => {
             const drive_letter_len = getDriveLetter(T, path).len;
@@ -689,7 +802,7 @@ fn testWindowsParsePathHarmony(wtf8: []const u8) !void {
 
 /// Deprecated; use `parsePath`
 pub fn diskDesignator(path: []const u8) []const u8 {
-    if (native_os == .windows) {
+    if (is_windows) {
         return diskDesignatorWindows(path);
     } else {
         return "";
@@ -826,7 +939,7 @@ fn compareDiskDesignators(comptime T: type, kind: DiskDesignatorKind, p1: []cons
 /// `path` is assumed to be drive-relative or drive-absolute.
 fn getDriveLetter(comptime T: type, path: []const T) []const T {
     const len: usize = switch (T) {
-        // getWin32PathType will only return .drive_absolute/.drive_relative when there is
+        // categorizeWindows will only return .drive_absolute/.drive_relative when there is
         // (1) a valid code point, and (2) a code point < U+10000, so we only need to
         // get the length determined by the first byte.
         u8 => std.unicode.utf8ByteSequenceLength(path[0]) catch unreachable,
@@ -1422,7 +1535,7 @@ fn testResolvePosix(paths: []const []const u8, expected: []const u8) !void {
 ///
 /// If the path is the root directory, returns null.
 pub fn dirname(path: []const u8) ?[]const u8 {
-    if (native_os == .windows) {
+    if (is_windows) {
         return dirnameWindows(path);
     } else {
         return dirnamePosix(path);
@@ -1523,7 +1636,7 @@ fn testDirnameWindows(input: []const u8, expected_output: ?[]const u8) !void {
 }
 
 pub fn basename(path: []const u8) []const u8 {
-    if (native_os == .windows) {
+    if (is_windows) {
         return basenameWindows(path);
     } else {
         return basenamePosix(path);
@@ -1558,7 +1671,7 @@ test basename {
     try testBasename("/a/b", "b");
 
     // For Windows, this is a UNC path that only has a server name component.
-    try testBasename("//a", if (native_os == .windows) "" else "a");
+    try testBasename("//a", if (is_windows) "" else "a");
 
     try testBasenamePosix("\\dir\\basename.ext", "\\dir\\basename.ext");
     try testBasenamePosix("\\basename.ext", "\\basename.ext");
@@ -1621,7 +1734,7 @@ pub fn relativeAlloc(
     from: []const u8,
     to: []const u8,
 ) Allocator.Error![]u8 {
-    if (native_os == .windows) {
+    if (is_windows) {
         return relativeAllocWindows(gpa, cwd, environ_map, from, to);
     } else {
         return relativeAllocPosix(gpa, cwd, from, to);
@@ -1649,7 +1762,7 @@ pub fn relativeAppend(
     from: []const u8,
     to: []const u8,
 ) Allocator.Error!void {
-    if (native_os == .windows) {
+    if (is_windows) {
         return relativeAppendWindows(gpa, al, cwd, environ_map, from, to);
     } else {
         return relativeAppendPosix(gpa, al, cwd, from, to);
@@ -2804,27 +2917,46 @@ pub const fmtAsUtf8Lossy = std.unicode.fmtUtf8;
 pub const fmtWtf16LeAsUtf8Lossy = std.unicode.fmtUtf16Le;
 
 /// Similar to `RTL_PATH_TYPE`, but without the `UNKNOWN` path type.
-pub const Win32PathType = enum {
-    /// `\\server\share\foo`
+pub const WindowsCategory = enum {
+    /// `\\server\share\foo`.
+    ///
+    /// `isAbsolute` returns `true`. `isRelative` returns `false`.
     unc_absolute,
     /// `C:\foo`
+    ///
+    /// `isAbsolute` returns `true`. `isRelative` returns `false`.
     drive_absolute,
     /// `C:foo`
+    ///
+    /// Both `isAbsolute` and `isRelative` return `false`.
     drive_relative,
     /// `\foo`
+    ///
+    /// Both `isAbsolute` and `isRelative` return `false`.
     rooted,
     /// `foo`
+    ///
+    /// `isAbsolute` returns `false`. `isRelative` returns `true`.
     relative,
     /// `\\.\foo`, `\\?\foo`
+    ///
+    /// `isAbsolute` returns `true`. `isRelative` returns `false`.
     local_device,
     /// `\\.`, `\\?`
+    ///
+    /// `isAbsolute` returns `true`. `isRelative` returns `false`.
     root_local_device,
 };
+
+/// Deprecated; to be removed in 0.19.0
+pub const getWin32PathType = categorizeWindows;
+/// Deprecated; to be removed in 0.19.0
+pub const Win32PathType = WindowsCategory;
 
 /// Get the path type of a Win32 namespace path.
 /// Similar to `RtlDetermineDosPathNameType_U`.
 /// If `T` is `u16`, then `path` should be encoded as WTF-16LE.
-pub fn getWin32PathType(comptime T: type, path: []const T) Win32PathType {
+pub fn categorizeWindows(comptime T: type, path: []const T) WindowsCategory {
     if (path.len < 1) return .relative;
 
     const windows_path = std.fs.path.PathType.windows;
@@ -2883,43 +3015,43 @@ pub fn getWin32PathType(comptime T: type, path: []const T) Win32PathType {
     }
 }
 
-test getWin32PathType {
-    try std.testing.expectEqual(.relative, getWin32PathType(u8, ""));
-    try std.testing.expectEqual(.relative, getWin32PathType(u8, "x"));
-    try std.testing.expectEqual(.relative, getWin32PathType(u8, "x\\"));
+test categorizeWindows {
+    try std.testing.expectEqual(.relative, categorizeWindows(u8, ""));
+    try std.testing.expectEqual(.relative, categorizeWindows(u8, "x"));
+    try std.testing.expectEqual(.relative, categorizeWindows(u8, "x\\"));
 
-    try std.testing.expectEqual(.root_local_device, getWin32PathType(u8, "//."));
-    try std.testing.expectEqual(.root_local_device, getWin32PathType(u8, "/\\?"));
-    try std.testing.expectEqual(.root_local_device, getWin32PathType(u8, "\\\\?"));
+    try std.testing.expectEqual(.root_local_device, categorizeWindows(u8, "//."));
+    try std.testing.expectEqual(.root_local_device, categorizeWindows(u8, "/\\?"));
+    try std.testing.expectEqual(.root_local_device, categorizeWindows(u8, "\\\\?"));
 
-    try std.testing.expectEqual(.local_device, getWin32PathType(u8, "//./x"));
-    try std.testing.expectEqual(.local_device, getWin32PathType(u8, "/\\?\\x"));
-    try std.testing.expectEqual(.local_device, getWin32PathType(u8, "\\\\?\\x"));
+    try std.testing.expectEqual(.local_device, categorizeWindows(u8, "//./x"));
+    try std.testing.expectEqual(.local_device, categorizeWindows(u8, "/\\?\\x"));
+    try std.testing.expectEqual(.local_device, categorizeWindows(u8, "\\\\?\\x"));
     // local device paths require a path separator after the root, otherwise it is considered a UNC path
-    try std.testing.expectEqual(.unc_absolute, getWin32PathType(u8, "\\\\?x"));
-    try std.testing.expectEqual(.unc_absolute, getWin32PathType(u8, "//.x"));
+    try std.testing.expectEqual(.unc_absolute, categorizeWindows(u8, "\\\\?x"));
+    try std.testing.expectEqual(.unc_absolute, categorizeWindows(u8, "//.x"));
 
-    try std.testing.expectEqual(.unc_absolute, getWin32PathType(u8, "//"));
-    try std.testing.expectEqual(.unc_absolute, getWin32PathType(u8, "\\\\x"));
-    try std.testing.expectEqual(.unc_absolute, getWin32PathType(u8, "//x"));
+    try std.testing.expectEqual(.unc_absolute, categorizeWindows(u8, "//"));
+    try std.testing.expectEqual(.unc_absolute, categorizeWindows(u8, "\\\\x"));
+    try std.testing.expectEqual(.unc_absolute, categorizeWindows(u8, "//x"));
 
-    try std.testing.expectEqual(.rooted, getWin32PathType(u8, "\\x"));
-    try std.testing.expectEqual(.rooted, getWin32PathType(u8, "/"));
+    try std.testing.expectEqual(.rooted, categorizeWindows(u8, "\\x"));
+    try std.testing.expectEqual(.rooted, categorizeWindows(u8, "/"));
 
-    try std.testing.expectEqual(.drive_relative, getWin32PathType(u8, "x:"));
-    try std.testing.expectEqual(.drive_relative, getWin32PathType(u8, "x:abc"));
-    try std.testing.expectEqual(.drive_relative, getWin32PathType(u8, "x:a/b/c"));
+    try std.testing.expectEqual(.drive_relative, categorizeWindows(u8, "x:"));
+    try std.testing.expectEqual(.drive_relative, categorizeWindows(u8, "x:abc"));
+    try std.testing.expectEqual(.drive_relative, categorizeWindows(u8, "x:a/b/c"));
 
-    try std.testing.expectEqual(.drive_absolute, getWin32PathType(u8, "x:\\"));
-    try std.testing.expectEqual(.drive_absolute, getWin32PathType(u8, "x:\\abc"));
-    try std.testing.expectEqual(.drive_absolute, getWin32PathType(u8, "x:/a/b/c"));
+    try std.testing.expectEqual(.drive_absolute, categorizeWindows(u8, "x:\\"));
+    try std.testing.expectEqual(.drive_absolute, categorizeWindows(u8, "x:\\abc"));
+    try std.testing.expectEqual(.drive_absolute, categorizeWindows(u8, "x:/a/b/c"));
 
     // Non-ASCII code point that is encoded as one WTF-16 code unit is considered a valid drive letter
-    try std.testing.expectEqual(.drive_absolute, getWin32PathType(u8, "€:\\"));
-    try std.testing.expectEqual(.drive_absolute, getWin32PathType(u16, std.unicode.wtf8ToWtf16LeStringLiteral("€:\\")));
-    try std.testing.expectEqual(.drive_relative, getWin32PathType(u8, "€:"));
-    try std.testing.expectEqual(.drive_relative, getWin32PathType(u16, std.unicode.wtf8ToWtf16LeStringLiteral("€:")));
+    try std.testing.expectEqual(.drive_absolute, categorizeWindows(u8, "€:\\"));
+    try std.testing.expectEqual(.drive_absolute, categorizeWindows(u16, std.unicode.wtf8ToWtf16LeStringLiteral("€:\\")));
+    try std.testing.expectEqual(.drive_relative, categorizeWindows(u8, "€:"));
+    try std.testing.expectEqual(.drive_relative, categorizeWindows(u16, std.unicode.wtf8ToWtf16LeStringLiteral("€:")));
     // But code points that are encoded as two WTF-16 code units are not
-    try std.testing.expectEqual(.relative, getWin32PathType(u8, "\u{10000}:\\"));
-    try std.testing.expectEqual(.relative, getWin32PathType(u16, std.unicode.wtf8ToWtf16LeStringLiteral("\u{10000}:\\")));
+    try std.testing.expectEqual(.relative, categorizeWindows(u8, "\u{10000}:\\"));
+    try std.testing.expectEqual(.relative, categorizeWindows(u16, std.unicode.wtf8ToWtf16LeStringLiteral("\u{10000}:\\")));
 }

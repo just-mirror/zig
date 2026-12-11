@@ -1810,7 +1810,7 @@ pub fn resolvePath(
             gpa.free(res);
             return "";
         }
-        assert(!Dir.path.isAbsolute(res));
+        assert(Dir.path.isRelative(res));
         assert(!isUpDir(res));
         return res;
     }
