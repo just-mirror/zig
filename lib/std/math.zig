@@ -11,6 +11,9 @@ pub const big = @import("math/big.zig");
 pub const complex = @import("math/complex.zig");
 pub const Complex = complex.Complex;
 
+pub const egcd = @import("math/egcd.zig").egcd;
+pub const Egcd = @import("math/egcd.zig").Egcd;
+
 pub const frexp = @import("math/frexp.zig").frexp;
 pub const Frexp = @import("math/frexp.zig").Frexp;
 
@@ -26,7 +29,6 @@ pub const atan2 = @import("math/atan2.zig").atan2;
 pub const atanh = @import("math/atanh.zig").atanh;
 pub const cbrt = @import("math/cbrt.zig").cbrt;
 pub const cosh = @import("math/cosh.zig").cosh;
-pub const egcd = @import("math/egcd.zig").egcd;
 pub const expm1 = @import("math/expm1.zig").expm1;
 pub const gamma = @import("math/gamma.zig").gamma;
 pub const gcd = @import("math/gcd.zig").gcd;

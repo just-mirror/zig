@@ -3,13 +3,15 @@ const builtin = @import("builtin");
 
 /// Result of the Extended Euclidean Algorithm containing the GCD and Bézout coefficients.
 /// For inputs a and b, returns gcd, x, y such that: a*x + b*y = gcd
-pub fn Result(comptime T: type) type {
-    const type_info = @typeInfo(T);
-    std.debug.assert(type_info.int.bits < 65535); // u65535 and i65535 are not supported (cannot create i65536 for coefficients)
-
-    // Coefficients need to be signed and potentially wider
-    // For both signed and unsigned types, we need an extra bit to avoid overflow issues
-    const CoeffType = @Int(.signed, type_info.int.bits + 1);
+pub fn Egcd(comptime T: type) type {
+    const CoeffType = switch (@typeInfo(T)) {
+        .comptime_int => comptime_int,
+        .int => |info| blk: {
+            std.debug.assert(info.bits < 65535);
+            break :blk @Int(.signed, info.bits + 1);
+        },
+        else => @compileError("egcd requires integer arguments"),
+    };
 
     return struct {
         gcd: T,
@@ -21,18 +23,15 @@ pub fn Result(comptime T: type) type {
 /// Computes the Extended GCD of two integers.
 /// Returns gcd(a, b) and Bézout coefficients x, y such that: a*x + b*y = gcd(a, b)
 ///
-/// Works for all integer types from u0 to u65534 and i1 to i65534.
+/// Works for `comptime_int` and all integer types from u0 to u65534 and i1 to i65534.
 /// Note: u65535 and i65535 are not supported as we cannot create i65536 for coefficients.
 ///
 /// Properties:
 /// - gcd is always non-negative (following standard mathematical convention)
 /// - Exceptions: i1 type (can only represent -1, 0) and minInt(T) values that cannot be negated
-pub fn egcd(a: anytype, b: anytype) Result(@TypeOf(a, b)) {
+pub fn egcd(a: anytype, b: anytype) Egcd(@TypeOf(a, b)) {
     const T = @TypeOf(a, b);
-    const type_info = @typeInfo(T);
-    std.debug.assert(type_info == .int);
-
-    const CoeffType = @FieldType(Result(@TypeOf(a, b)), "x");
+    const CoeffType = @FieldType(Egcd(T), "x");
 
     // Special case for (0, 0): the general algorithm would return (gcd=0, x=1, y=0),
     // but this fails for u0 where CoeffType is i1 and cannot represent 1.
@@ -71,13 +70,24 @@ pub fn egcd(a: anytype, b: anytype) Result(@TypeOf(a, b)) {
     // Normalize gcd to be non-negative (standard mathematical convention)
     // For signed types, make the GCD positive when possible
     // Exception: types like i1 that can't represent positive values, or when gcd = minInt(T)
-    if (type_info.int.signedness == .signed and r0 < 0) {
-        // Can only negate if the type has more than 1 bit and r0 != minInt(T)
-        if (type_info.int.bits > 1 and r0 > std.math.minInt(T)) {
-            r0 = -r0;
-            s0 = -s0;
-            t0 = -t0;
-        }
+    switch (@typeInfo(T)) {
+        .comptime_int => {
+            if (r0 < 0) {
+                r0 = -r0;
+                s0 = -s0;
+                t0 = -t0;
+            }
+        },
+        .int => |info| {
+            if (info.signedness == .signed and r0 < 0) {
+                if (info.bits > 1 and r0 > std.math.minInt(T)) {
+                    r0 = -r0;
+                    s0 = -s0;
+                    t0 = -t0;
+                }
+            }
+        },
+        else => unreachable,
     }
 
     return .{
