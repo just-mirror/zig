@@ -9,7 +9,7 @@ pub fn Result(comptime T: type) type {
 
     // Coefficients need to be signed and potentially wider
     // For both signed and unsigned types, we need an extra bit to avoid overflow issues
-    const CoeffType = std.meta.Int(.signed, type_info.int.bits + 1);
+    const CoeffType = @Int(.signed, type_info.int.bits + 1);
 
     return struct {
         gcd: T,
@@ -21,7 +21,7 @@ pub fn Result(comptime T: type) type {
 /// Computes the Extended GCD of two integers.
 /// Returns gcd(a, b) and Bézout coefficients x, y such that: a*x + b*y = gcd(a, b)
 ///
-/// Works for all integer types from u0 to u65534 and i0 to i65534.
+/// Works for all integer types from u0 to u65534 and i1 to i65534.
 /// Note: u65535 and i65535 are not supported as we cannot create i65536 for coefficients.
 ///
 /// Properties:
@@ -35,7 +35,7 @@ pub fn egcd(a: anytype, b: anytype) Result(@TypeOf(a, b)) {
     const CoeffType = @FieldType(Result(@TypeOf(a, b)), "x");
 
     // Special case for (0, 0): the general algorithm would return (gcd=0, x=1, y=0),
-    // but this fails for types like u0/i0 where CoeffType is i1 and cannot represent 1.
+    // but this fails for u0 where CoeffType is i1 and cannot represent 1.
     // Returning (0, 0, 0) is mathematically valid since 0*0 + 0*0 = 0.
     if (a == 0 and b == 0) {
         return .{
@@ -132,11 +132,6 @@ test "coprime" {
 test "u0 type" {
     const result = egcd(@as(u0, 0), @as(u0, 0));
     try std.testing.expectEqual(@as(u0, 0), result.gcd);
-}
-
-test "i0 type" {
-    const result = egcd(@as(i0, 0), @as(i0, 0));
-    try std.testing.expectEqual(@as(i0, 0), result.gcd);
 }
 
 test "u1 type" {
