@@ -2497,19 +2497,7 @@ fn labeledBlockExpr(
 
     try astgen.checkLabelRedefinition(parent_scope, label_token);
 
-    const need_rl = astgen.nodes_need_rl.contains(block_node);
-    const block_ri: ResultInfo = if (need_rl) ri else .{
-        .rl = switch (ri.rl) {
-            .ptr => .{ .ty = (try ri.rl.resultType(gz, block_node)).? },
-            .inferred_ptr => .none,
-            else => ri.rl,
-        },
-        .ctx = ri.ctx,
-    };
-    // We need to call `rvalue` to write through to the pointer only if we had a
-    // result pointer and aren't forwarding it.
-    const LocTag = @typeInfo(ResultInfo.Loc).@"union".tag_type.?;
-    const need_result_rvalue = @as(LocTag, block_ri.rl) != @as(LocTag, ri.rl);
+    const forwarded = try forwardResultInfo(gz, ri, block_node);
 
     // Reserve the Block ZIR instruction index so that we can put it into the GenZir struct
     // so that break statements can reference it.
@@ -2520,7 +2508,7 @@ fn labeledBlockExpr(
     block_scope.label = .{ .token = label_token };
     block_scope.break_target = block_inst;
     block_scope.continue_target = .none;
-    block_scope.setBreakResultInfo(block_ri);
+    block_scope.setBreakResultInfo(forwarded.ri);
     if (force_comptime) block_scope.is_comptime = true;
     defer block_scope.unstack();
 
@@ -2543,11 +2531,7 @@ fn labeledBlockExpr(
         try block_scope.setBlockBody(block_inst);
     }
 
-    if (need_result_rvalue) {
-        return rvalue(gz, ri, block_inst.toRef(), block_node);
-    } else {
-        return block_inst.toRef();
-    }
+    return forwarded.finish(gz, ri, block_inst.toRef(), block_node);
 }
 
 fn blockExprStmts(gz: *GenZir, parent_scope: *Scope, statements: []const Ast.Node.Index, block_kind: BlockKind) !void {
@@ -5886,25 +5870,11 @@ fn orelseCatchExpr(
     const tree = astgen.tree;
 
     const lhs, const rhs = tree.nodeData(node).node_and_node;
-
-    const need_rl = astgen.nodes_need_rl.contains(node);
-    const block_ri: ResultInfo = if (need_rl) ri else .{
-        .rl = switch (ri.rl) {
-            .ptr => .{ .ty = (try ri.rl.resultType(parent_gz, node)).? },
-            .inferred_ptr => .none,
-            else => ri.rl,
-        },
-        .ctx = ri.ctx,
-    };
-    // We need to call `rvalue` to write through to the pointer only if we had a
-    // result pointer and aren't forwarding it.
-    const LocTag = @typeInfo(ResultInfo.Loc).@"union".tag_type.?;
-    const need_result_rvalue = @as(LocTag, block_ri.rl) != @as(LocTag, ri.rl);
-
+    const forwarded = try forwardResultInfo(parent_gz, ri, node);
     const do_err_trace = astgen.fn_block != null and (cond_op == .is_non_err or cond_op == .is_non_err_ptr);
 
     var block_scope = parent_gz.makeSubBlock(scope);
-    block_scope.setBreakResultInfo(block_ri);
+    block_scope.setBreakResultInfo(forwarded.ri);
     defer block_scope.unstack();
 
     const operand_ri: ResultInfo = switch (block_scope.break_result_info.rl) {
@@ -5985,7 +5955,7 @@ fn orelseCatchExpr(
                 switch_full,
                 .{ .peer_break_target = .{
                     .block_inst = block,
-                    .block_ri = block_ri,
+                    .block_ri = forwarded.ri,
                 } },
             );
         }
@@ -6002,11 +5972,7 @@ fn orelseCatchExpr(
 
     try setCondBrPayload(condbr, cond, &then_scope, &else_scope);
 
-    if (need_result_rvalue) {
-        return rvalue(parent_gz, ri, block.toRef(), node);
-    } else {
-        return block.toRef();
-    }
+    return forwarded.finish(parent_gz, ri, block.toRef(), node);
 }
 
 /// Return whether the identifier names of two tokens are equal. Resolves @""
@@ -6188,23 +6154,10 @@ fn ifExpr(
     const tree = astgen.tree;
 
     const do_err_trace = astgen.fn_block != null and if_full.error_token != null;
-
-    const need_rl = astgen.nodes_need_rl.contains(node);
-    const block_ri: ResultInfo = if (need_rl) ri else .{
-        .rl = switch (ri.rl) {
-            .ptr => .{ .ty = (try ri.rl.resultType(parent_gz, node)).? },
-            .inferred_ptr => .none,
-            else => ri.rl,
-        },
-        .ctx = ri.ctx,
-    };
-    // We need to call `rvalue` to write through to the pointer only if we had a
-    // result pointer and aren't forwarding it.
-    const LocTag = @typeInfo(ResultInfo.Loc).@"union".tag_type.?;
-    const need_result_rvalue = @as(LocTag, block_ri.rl) != @as(LocTag, ri.rl);
+    const forwarded = try forwardResultInfo(parent_gz, ri, node);
 
     var block_scope = parent_gz.makeSubBlock(scope);
-    block_scope.setBreakResultInfo(block_ri);
+    block_scope.setBreakResultInfo(forwarded.ri);
     defer block_scope.unstack();
 
     const payload_is_ref = if (if_full.payload_token) |payload_token|
@@ -6369,7 +6322,7 @@ fn ifExpr(
                     switch_full,
                     .{ .peer_break_target = .{
                         .block_inst = block,
-                        .block_ri = block_ri,
+                        .block_ri = forwarded.ri,
                     } },
                 );
             }
@@ -6389,11 +6342,7 @@ fn ifExpr(
 
     try setCondBrPayload(condbr, cond.bool_bit, &then_scope, &else_scope);
 
-    if (need_result_rvalue) {
-        return rvalue(parent_gz, ri, block.toRef(), node);
-    } else {
-        return block.toRef();
-    }
+    return forwarded.finish(parent_gz, ri, block.toRef(), node);
 }
 
 /// Supports `else_scope` stacked on `then_scope`. Unstacks `else_scope` then `then_scope`.
@@ -6436,19 +6385,7 @@ fn whileExpr(
     const astgen = parent_gz.astgen;
     const tree = astgen.tree;
 
-    const need_rl = astgen.nodes_need_rl.contains(node);
-    const block_ri: ResultInfo = if (need_rl) ri else .{
-        .rl = switch (ri.rl) {
-            .ptr => .{ .ty = (try ri.rl.resultType(parent_gz, node)).? },
-            .inferred_ptr => .none,
-            else => ri.rl,
-        },
-        .ctx = ri.ctx,
-    };
-    // We need to call `rvalue` to write through to the pointer only if we had a
-    // result pointer and aren't forwarding it.
-    const LocTag = @typeInfo(ResultInfo.Loc).@"union".tag_type.?;
-    const need_result_rvalue = @as(LocTag, block_ri.rl) != @as(LocTag, ri.rl);
+    const forwarded = try forwardResultInfo(parent_gz, ri, node);
 
     if (while_full.label_token) |label_token| {
         try astgen.checkLabelRedefinition(scope, label_token);
@@ -6602,7 +6539,7 @@ fn whileExpr(
     loop_scope.allow_unlabeled_control_flow = true;
     loop_scope.break_target = loop_block;
     loop_scope.continue_target = .{ .@"break" = continue_block };
-    loop_scope.setBreakResultInfo(block_ri);
+    loop_scope.setBreakResultInfo(forwarded.ri);
 
     // done adding instructions to loop_scope, can now stack then_scope
     then_scope.instructions_top = then_scope.instructions.items.len;
@@ -6712,10 +6649,7 @@ fn whileExpr(
 
     try setCondBrPayload(condbr, cond.bool_bit, &then_scope, &else_scope);
 
-    const result = if (need_result_rvalue)
-        try rvalue(parent_gz, ri, loop_block.toRef(), node)
-    else
-        loop_block.toRef();
+    const result = try forwarded.finish(parent_gz, ri, loop_block.toRef(), node);
 
     if (is_statement) {
         _ = try parent_gz.addUnNode(.ensure_result_used, result, node);
@@ -6738,19 +6672,7 @@ fn forExpr(
         try astgen.checkLabelRedefinition(scope, label_token);
     }
 
-    const need_rl = astgen.nodes_need_rl.contains(node);
-    const block_ri: ResultInfo = if (need_rl) ri else .{
-        .rl = switch (ri.rl) {
-            .ptr => .{ .ty = (try ri.rl.resultType(parent_gz, node)).? },
-            .inferred_ptr => .none,
-            else => ri.rl,
-        },
-        .ctx = ri.ctx,
-    };
-    // We need to call `rvalue` to write through to the pointer only if we had a
-    // result pointer and aren't forwarding it.
-    const LocTag = @typeInfo(ResultInfo.Loc).@"union".tag_type.?;
-    const need_result_rvalue = @as(LocTag, block_ri.rl) != @as(LocTag, ri.rl);
+    const forwarded = try forwardResultInfo(parent_gz, ri, node);
 
     const is_inline = for_full.inline_token != null;
     if (parent_gz.is_comptime and is_inline) {
@@ -6862,7 +6784,7 @@ fn forExpr(
 
     var loop_scope = parent_gz.makeSubBlock(scope);
     loop_scope.is_inline = is_inline;
-    loop_scope.setBreakResultInfo(block_ri);
+    loop_scope.setBreakResultInfo(forwarded.ri);
     defer loop_scope.unstack();
 
     // We need to finish loop_scope later once we have the deferred refs from then_scope. However, the
@@ -7033,10 +6955,7 @@ fn forExpr(
         try loop_scope.setBlockBody(loop_block);
     }
 
-    const result = if (need_result_rvalue)
-        try rvalue(parent_gz, ri, loop_block.toRef(), node)
-    else
-        loop_block.toRef();
+    const result = try forwarded.finish(parent_gz, ri, loop_block.toRef(), node);
 
     if (is_statement) {
         _ = try parent_gz.addUnNode(.ensure_result_used, result, node);
@@ -7111,20 +7030,7 @@ fn switchExpr(
         .@"catch", .@"if" => true,
     };
 
-    const need_rl = astgen.nodes_need_rl.contains(node);
-    const block_ri: ResultInfo = if (need_rl) ri else .{
-        .rl = switch (ri.rl) {
-            .ptr => .{ .ty = (try ri.rl.resultType(parent_gz, node)).? },
-            .inferred_ptr => .none,
-            else => ri.rl,
-        },
-        .ctx = ri.ctx,
-    };
-
-    // We need to call `rvalue` to write through to the pointer only if we had a
-    // result pointer and aren't forwarding it.
-    const LocTag = @typeInfo(ResultInfo.Loc).@"union".tag_type.?;
-    const need_result_rvalue = @as(LocTag, block_ri.rl) != @as(LocTag, ri.rl);
+    const forwarded = try forwardResultInfo(parent_gz, ri, node);
 
     const catch_or_if_node = if (needs_non_err_handling) node else undefined;
     const do_err_trace = needs_non_err_handling and astgen.fn_block != null;
@@ -7357,11 +7263,11 @@ fn switchExpr(
             if (switch_full.label_token != null) {
                 block_scope.break_target = switch_block;
             }
-            block_scope.setBreakResultInfo(block_ri);
+            block_scope.setBreakResultInfo(forwarded.ri);
         },
         .@"catch", .@"if" => {
             assert(switch_full.label_token == null); // use `peer_break_target` code path instead!
-            block_scope.setBreakResultInfo(block_ri);
+            block_scope.setBreakResultInfo(forwarded.ri);
         },
         .peer_break_target => |peer_break_target| {
 
@@ -7973,11 +7879,7 @@ fn switchExpr(
     assert(multi_item_i == total_items_len + 2 * total_ranges_len - scalar_cases_len);
     assert(astgen.extra.items.len - extra_payloads_start == payloads.items.len - body_table_end);
 
-    if (need_result_rvalue) {
-        return rvalue(parent_gz, ri, switch_block.toRef(), switch_node);
-    } else {
-        return switch_block.toRef();
-    }
+    return forwarded.finish(parent_gz, ri, switch_block.toRef(), switch_node);
 }
 
 fn ret(gz: *GenZir, scope: *Scope, node: Ast.Node.Index) InnerError!Zir.Inst.Ref {
@@ -13755,6 +13657,47 @@ fn fetchRemoveRefEntries(astgen: *AstGen, param_insts: []const Zir.Inst.Index) !
         }
     }
     return refs.items;
+}
+
+const ForwardedResultInfo = struct {
+    ri: ResultInfo,
+    need_result_rvalue: bool,
+
+    fn finish(
+        this: @This(),
+        gz: *GenZir,
+        ri: ResultInfo,
+        ref: Zir.Inst.Ref,
+        node: Ast.Node.Index,
+    ) InnerError!Zir.Inst.Ref {
+        if (this.need_result_rvalue) {
+            return rvalue(gz, ri, ref, node);
+        } else {
+            return ref;
+        }
+    }
+};
+
+fn forwardResultInfo(gz: *GenZir, ri: ResultInfo, node: Ast.Node.Index) !ForwardedResultInfo {
+    const astgen = gz.astgen;
+    const need_rl = astgen.nodes_need_rl.contains(node);
+    const child_ri: ResultInfo = if (need_rl) ri else .{
+        .rl = switch (ri.rl) {
+            .ptr => .{ .ty = (try ri.rl.resultType(gz, node)).? },
+            .inferred_ptr => .none,
+            else => ri.rl,
+        },
+        .ctx = ri.ctx,
+    };
+
+    // We need to call `rvalue` to write through to the pointer only if we had a
+    // result pointer and aren't forwarding it.
+    const LocTag = @typeInfo(ResultInfo.Loc).@"union".tag_type.?;
+
+    return .{
+        .ri = child_ri,
+        .need_result_rvalue = @as(LocTag, child_ri.rl) != @as(LocTag, ri.rl),
+    };
 }
 
 test {
