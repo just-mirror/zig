@@ -9153,6 +9153,7 @@ fn builtinCall(
         },
 
         .compile_error => return compileError(gz, scope, ri, node, .{ .rl = .{ .coerced_ty = .slice_const_u8_type } }, params[0]),
+        .freeze => return forwardedUnOp(gz, scope, ri, node, params[0], .freeze),
 
         // zig fmt: off
         .This                    => return rvalue(gz, ri, try gz.addNodeExtended(.this,                    node), node),
@@ -9425,7 +9426,6 @@ fn builtinCall(
         .pop_count   => return bitBuiltin(gz, scope, ri, node, params[0], .pop_count),
         .byte_swap   => return bitBuiltin(gz, scope, ri, node, params[0], .byte_swap),
         .bit_reverse => return bitBuiltin(gz, scope, ri, node, params[0], .bit_reverse),
-        .freeze      => return bitBuiltin(gz, scope, ri, node, params[0], .freeze),
 
         .div_exact => return divBuiltin(gz, scope, ri, node, params[0], params[1], .div_exact),
         .div_floor => return divBuiltin(gz, scope, ri, node, params[0], params[1], .div_floor),
@@ -9780,6 +9780,20 @@ fn compileError(
     const operand = try comptimeExpr(gz, scope, operand_ri, operand_node, .compile_error_string);
     const result = try gz.addUnNode(.compile_error, operand, node);
     return rvalue(gz, ri, result, node);
+}
+
+fn forwardedUnOp(
+    gz: *GenZir,
+    scope: *Scope,
+    ri: ResultInfo,
+    node: Ast.Node.Index,
+    operand_node: Ast.Node.Index,
+    tag: Zir.Inst.Tag,
+) InnerError!Zir.Inst.Ref {
+    const forwarded = try forwardResultInfo(gz, ri, node);
+    const operand = try expr(gz, scope, forwarded.ri, operand_node);
+    const result = try gz.addUnNode(tag, operand, node);
+    return forwarded.finish(gz, ri, result, node);
 }
 
 fn floatRoundOp(
