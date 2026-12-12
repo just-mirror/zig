@@ -4,19 +4,19 @@ const builtin = @import("builtin");
 /// Result of the Extended Euclidean Algorithm containing the GCD and Bézout coefficients.
 /// For inputs a and b, returns gcd, x, y such that: a*x + b*y = gcd
 pub fn Egcd(comptime T: type) type {
-    const CoeffType = switch (@typeInfo(T)) {
-        .comptime_int => comptime_int,
+    const Gcd, const Coeff = switch (@typeInfo(T)) {
+        .comptime_int => .{ comptime_int, comptime_int },
         .int => |info| blk: {
             std.debug.assert(info.bits < 65535);
-            break :blk @Int(.signed, info.bits + 1);
+            break :blk .{ @Int(.unsigned, info.bits), @Int(.signed, info.bits + 1) };
         },
         else => @compileError("egcd requires integer arguments"),
     };
 
     return struct {
-        gcd: T,
-        x: CoeffType,
-        y: CoeffType,
+        gcd: Gcd,
+        x: Coeff,
+        y: Coeff,
     };
 }
 
@@ -28,13 +28,12 @@ pub fn Egcd(comptime T: type) type {
 ///
 /// Properties:
 /// - gcd is always non-negative (following standard mathematical convention)
-/// - Exceptions: i1 type (can only represent -1, 0) and minInt(T) values that cannot be negated
 pub fn egcd(a: anytype, b: anytype) Egcd(@TypeOf(a, b)) {
     const T = @TypeOf(a, b);
-    const CoeffType = @FieldType(Egcd(T), "x");
+    const Coeff = @FieldType(Egcd(T), "x");
 
     // Special case for (0, 0): the general algorithm would return (gcd=0, x=1, y=0),
-    // but this fails for u0 where CoeffType is i1 and cannot represent 1.
+    // but this fails for u0 where Coeff is i1 and cannot represent 1.
     // Returning (0, 0, 0) is mathematically valid since 0*0 + 0*0 = 0.
     if (a == 0 and b == 0) {
         return .{
@@ -44,12 +43,12 @@ pub fn egcd(a: anytype, b: anytype) Egcd(@TypeOf(a, b)) {
         };
     }
 
-    var r0: CoeffType = a;
-    var r1: CoeffType = b;
-    var s0: CoeffType = 1;
-    var s1: CoeffType = 0;
-    var t0: CoeffType = 0;
-    var t1: CoeffType = 1;
+    var r0: Coeff = a;
+    var r1: Coeff = b;
+    var s0: Coeff = 1;
+    var s1: Coeff = 0;
+    var t0: Coeff = 0;
+    var t1: Coeff = 1;
 
     while (r1 != 0) {
         const q = @divTrunc(r0, r1);
@@ -68,26 +67,12 @@ pub fn egcd(a: anytype, b: anytype) Egcd(@TypeOf(a, b)) {
     }
 
     // Normalize gcd to be non-negative (standard mathematical convention)
-    // For signed types, make the GCD positive when possible
-    // Exception: types like i1 that can't represent positive values, or when gcd = minInt(T)
-    switch (@typeInfo(T)) {
-        .comptime_int => {
-            if (r0 < 0) {
-                r0 = -r0;
-                s0 = -s0;
-                t0 = -t0;
-            }
-        },
-        .int => |info| {
-            if (info.signedness == .signed and r0 < 0) {
-                if (info.bits > 1 and r0 > std.math.minInt(T)) {
-                    r0 = -r0;
-                    s0 = -s0;
-                    t0 = -t0;
-                }
-            }
-        },
-        else => unreachable,
+    if (T == comptime_int or @typeInfo(T).int.signedness == .signed) {
+        if (r0 < 0) {
+            r0 = -r0;
+            s0 = -s0;
+            t0 = -t0;
+        }
     }
 
     return .{
@@ -127,7 +112,7 @@ test "zero inputs" {
 
 test "signed integers" {
     const result = egcd(@as(i32, -12), @as(i32, 8));
-    try std.testing.expectEqual(@as(i32, 4), result.gcd);
+    try std.testing.expectEqual(@as(u32, 4), result.gcd);
     const verification: i33 = @as(i33, -12) * result.x + @as(i33, 8) * result.y;
     try std.testing.expectEqual(@as(i33, 4), verification);
 }
@@ -161,15 +146,15 @@ test "u1 type" {
 test "i1 type" {
     // i1 can only be -1 or 0
     const result1 = egcd(@as(i1, -1), @as(i1, -1));
-    try std.testing.expectEqual(@as(i1, -1), result1.gcd);
+    try std.testing.expectEqual(@as(u1, 1), result1.gcd);
     const verify1: i2 = @as(i2, -1) * result1.x + @as(i2, -1) * result1.y;
-    try std.testing.expectEqual(@as(i2, -1), verify1);
+    try std.testing.expectEqual(@as(i2, 1), verify1);
 
     const result2 = egcd(@as(i1, -1), @as(i1, 0));
-    try std.testing.expectEqual(@as(i1, -1), result2.gcd);
+    try std.testing.expectEqual(@as(u1, 1), result2.gcd);
 
     const result3 = egcd(@as(i1, 0), @as(i1, -1));
-    try std.testing.expectEqual(@as(i1, -1), result3.gcd);
+    try std.testing.expectEqual(@as(u1, 1), result3.gcd);
 }
 
 test "u8 small values" {
@@ -215,24 +200,24 @@ test "u128 values" {
 
 test "i8 negative values" {
     const result1 = egcd(@as(i8, -12), @as(i8, 8));
-    try std.testing.expectEqual(@as(i8, 4), result1.gcd);
+    try std.testing.expectEqual(@as(u8, 4), result1.gcd);
     const verify1: i9 = @as(i9, -12) * result1.x + @as(i9, 8) * result1.y;
     try std.testing.expectEqual(@as(i9, 4), verify1);
 
     const result2 = egcd(@as(i8, 12), @as(i8, -8));
-    try std.testing.expectEqual(@as(i8, 4), result2.gcd);
+    try std.testing.expectEqual(@as(u8, 4), result2.gcd);
     const verify2: i9 = @as(i9, 12) * result2.x + @as(i9, -8) * result2.y;
     try std.testing.expectEqual(@as(i9, 4), verify2);
 
     const result3 = egcd(@as(i8, -12), @as(i8, -8));
-    try std.testing.expectEqual(@as(i8, 4), result3.gcd);
+    try std.testing.expectEqual(@as(u8, 4), result3.gcd);
     const verify3: i9 = @as(i9, -12) * result3.x + @as(i9, -8) * result3.y;
     try std.testing.expectEqual(@as(i9, 4), verify3);
 }
 
 test "i32 negative values" {
     const result = egcd(@as(i32, -1071), @as(i32, 462));
-    try std.testing.expectEqual(@as(i32, 21), result.gcd);
+    try std.testing.expectEqual(@as(u32, 21), result.gcd);
     const verify: i33 = @as(i33, -1071) * result.x + @as(i33, 462) * result.y;
     try std.testing.expectEqual(@as(i33, 21), verify);
 }
@@ -268,7 +253,7 @@ test "same values" {
     try std.testing.expectEqual(@as(u32, 42), result1.gcd);
 
     const result2 = egcd(@as(i32, -42), @as(i32, -42));
-    try std.testing.expectEqual(@as(i32, 42), result2.gcd);
+    try std.testing.expectEqual(@as(u32, 42), result2.gcd);
 }
 
 test "Fibonacci numbers" {
@@ -290,7 +275,7 @@ test "u3 type" {
 test "i3 type" {
     // i3 can hold -4 to 3
     const result = egcd(@as(i3, -3), @as(i3, 2));
-    try std.testing.expectEqual(@as(i3, 1), result.gcd);
+    try std.testing.expectEqual(@as(u3, 1), result.gcd);
     const verify: i4 = @as(i4, -3) * result.x + @as(i4, 2) * result.y;
     try std.testing.expectEqual(@as(i4, 1), verify);
 }
@@ -380,7 +365,7 @@ test "u4096" {
 test "Bezout identity for a=0, b<0" {
     // When a=0 and b<0, the GCD is normalized to positive
     const result = egcd(@as(i32, 0), @as(i32, -5));
-    try std.testing.expectEqual(@as(i32, 5), result.gcd);
+    try std.testing.expectEqual(@as(u32, 5), result.gcd);
     try std.testing.expectEqual(@as(i33, 0), result.x);
     try std.testing.expectEqual(@as(i33, -1), result.y);
 
@@ -392,7 +377,7 @@ test "Bezout identity for a=0, b<0" {
 test "Bezout identity for a<0, b=0" {
     // Verify the symmetric case: when a<0 and b=0, GCD is normalized to positive
     const result = egcd(@as(i32, -7), @as(i32, 0));
-    try std.testing.expectEqual(@as(i32, 7), result.gcd);
+    try std.testing.expectEqual(@as(u32, 7), result.gcd);
     try std.testing.expectEqual(@as(i33, -1), result.x);
     try std.testing.expectEqual(@as(i33, 0), result.y);
 
@@ -405,7 +390,7 @@ test "Bezout identity for all zero-argument cases" {
     // Positive b
     {
         const result = egcd(@as(i16, 0), @as(i16, 10));
-        try std.testing.expectEqual(@as(i16, 10), result.gcd);
+        try std.testing.expectEqual(@as(u16, 10), result.gcd);
         const verify: i17 = @as(i17, 0) * result.x + @as(i17, 10) * result.y;
         try std.testing.expectEqual(@as(i17, 10), verify);
     }
@@ -413,7 +398,7 @@ test "Bezout identity for all zero-argument cases" {
     // Negative b - GCD normalized to positive
     {
         const result = egcd(@as(i16, 0), @as(i16, -10));
-        try std.testing.expectEqual(@as(i16, 10), result.gcd);
+        try std.testing.expectEqual(@as(u16, 10), result.gcd);
         const verify: i17 = @as(i17, 0) * result.x + @as(i17, -10) * result.y;
         try std.testing.expectEqual(@as(i17, 10), verify);
     }
@@ -421,7 +406,7 @@ test "Bezout identity for all zero-argument cases" {
     // Positive a
     {
         const result = egcd(@as(i16, 10), @as(i16, 0));
-        try std.testing.expectEqual(@as(i16, 10), result.gcd);
+        try std.testing.expectEqual(@as(u16, 10), result.gcd);
         const verify: i17 = @as(i17, 10) * result.x + @as(i17, 0) * result.y;
         try std.testing.expectEqual(@as(i17, 10), verify);
     }
@@ -429,7 +414,7 @@ test "Bezout identity for all zero-argument cases" {
     // Negative a - GCD normalized to positive
     {
         const result = egcd(@as(i16, -10), @as(i16, 0));
-        try std.testing.expectEqual(@as(i16, 10), result.gcd);
+        try std.testing.expectEqual(@as(u16, 10), result.gcd);
         const verify: i17 = @as(i17, -10) * result.x + @as(i17, 0) * result.y;
         try std.testing.expectEqual(@as(i17, 10), verify);
     }
