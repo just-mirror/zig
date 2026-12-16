@@ -119,6 +119,7 @@ fn expr(zg: *ZonGen, node: Ast.Node.Index, dest_node: Zoir.Node.Index) Allocator
         .switch_case_one => unreachable,
         .switch_case_inline_one => unreachable,
         .switch_range => unreachable,
+        .switch_array => unreachable,
         .asm_output => unreachable,
         .asm_input => unreachable,
         .for_range => unreachable,

@@ -734,7 +734,7 @@ fn renderExpression(r: *Render, node: Ast.Node.Index, space: Space) Error!void {
             }
         },
 
-        .grouped_expression => {
+        .grouped_expression, .switch_array => {
             const expr, const rparen = tree.nodeData(node).node_and_token;
             try ais.pushIndent(gpa, .normal);
             try renderToken(r, tree.nodeMainToken(node), .none); // lparen

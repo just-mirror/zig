@@ -1,0 +1,45 @@
+#zig build-obj {
+--name test -fno-emit-bin
+-Mroot=test.zig
+#}
+
+#write test.zig {
+export fn entry(arg: u32) u32 {
+    return switch (arg) {
+        [5] => 1,
+        else => 2,
+    };
+}
+#}
+#update
+#check errors {
+test.zig:3:9: error: expected type '[]const u32', found 'comptime_int'
+#}
+
+#write test.zig {
+export fn entry(arg: u32) u32 {
+    return switch (arg) {
+        [5] => |*a| a.*,
+        else => 2,
+    };
+}
+#}
+#update
+#check errors {
+test.zig:3:9: error: expected type '[]const u32', found 'comptime_int'
+#}
+
+#write test.zig {
+export fn entry() u32 {
+    const E = enum { a, b };
+    var arg: union(E) { a: u32, b: i32 } = undefined;
+    return switch (arg) {
+        [5] => |*a| a.*,
+        else => 2,
+    };
+}
+#}
+#update
+#check errors {
+test.zig:5:9: error: expected type '[]const test.entry.E', found 'comptime_int'
+#}

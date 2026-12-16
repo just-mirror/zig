@@ -745,6 +745,7 @@ fn expr(w: *Walk, scope: *Scope, parent_decl: Decl.Index, node: Ast.Node.Index) 
         => try expr(w, scope, parent_decl, ast.nodeData(node).node),
         .unwrap_optional,
         .grouped_expression,
+        .switch_array,
         => try expr(w, scope, parent_decl, ast.nodeData(node).node_and_token[0]),
         .@"return" => try maybe_expr(w, scope, parent_decl, ast.nodeData(node).opt_node),
 
