@@ -1810,7 +1810,7 @@ test "dense switch else prong" {
 test "switch array items" {
     if (builtin.cpu.arch.isSpirv()) return error.SkipZigTest;
 
-    const S = union(enum) {
+    const S = struct {
         fn doTheTest() !void {
             try expect(test1(0) == 1);
             try expect(test1(1) == 1);
@@ -1896,4 +1896,27 @@ test "switch array items union operand" {
     };
     try U.doTheTest();
     try comptime U.doTheTest();
+}
+
+test "switch array items error set operand" {
+    if (builtin.cpu.arch.isSpirv()) return error.SkipZigTest;
+
+    const S = struct {
+        fn check(arg: error{ A, B, C }) !void {
+            return switch (arg) {
+                [&.{error.Invalid1}] => comptime unreachable,
+                error.Invalid2 => comptime unreachable,
+                else => try expect(arg == error.A),
+            };
+        }
+        fn checkComptime(arg: error{ A, B, C }) !void {
+            return switch (arg) {
+                [&.{ error.B, error.Invalid1 }] => comptime unreachable,
+                error.C, error.Invalid2 => comptime unreachable,
+                else => try expect(arg == error.A),
+            };
+        }
+    };
+    try S.check(error.A);
+    try comptime S.checkComptime(error.A);
 }

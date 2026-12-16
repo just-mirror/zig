@@ -9945,12 +9945,17 @@ fn zirSwitchArrayTy(sema: *Sema, extended: Zir.Inst.Extended.InstData) CompileEr
         const item_ty = sema.typeOf(item);
         const dereffed_ty = if (is_ref and item_ty.isSinglePointer(zcu)) item_ty.childType(zcu) else item_ty;
 
-        if (dereffed_ty.zigTypeTag(zcu) == .@"union") {
-            dereffed_ty.assertHasLayout(zcu);
-            const union_obj = ip.loadUnionType(dereffed_ty.toIntern());
-            if (union_obj.tag_usage == .tagged) {
-                break :item_ty .fromInterned(union_obj.enum_tag_type);
-            }
+        switch (dereffed_ty.zigTypeTag(zcu)) {
+            .@"union" => {
+                dereffed_ty.assertHasLayout(zcu);
+                const union_obj = ip.loadUnionType(dereffed_ty.toIntern());
+                if (union_obj.tag_usage == .tagged) {
+                    break :item_ty .fromInterned(union_obj.enum_tag_type);
+                }
+            },
+            // Coercion to actual error set done in `validateSwitchBlock`.
+            .error_set => break :item_ty .anyerror,
+            else => {},
         }
         break :item_ty dereffed_ty;
     };
@@ -11496,9 +11501,25 @@ fn validateSwitchBlock(
                 try case_vals.ensureTotalCapacity(arena, case_vals.capacity + arr_len);
                 item_count_adjustments[prong_index] += @as(i32, @intCast(arr_len)) - 1; // -1 since this is the additional length
                 for (0..arr_len) |arr_idx| {
-                    const this_item = try item_arr.elemValue(pt, arr_idx);
-                    try sema.validateSwitchItemOrRange(block, item_src, this_item, null, item_ty, &seen);
-                    case_vals.appendAssumeCapacity(.fromValue(this_item));
+                    const elem_val = try item_arr.elemValue(pt, arr_idx);
+                    try sema.validateSwitchItemOrRange(block, item_src, elem_val, null, item_ty, &seen);
+
+                    const elem_ref: Air.Inst.Ref = if (item_ty.zigTypeTag(zcu) == .error_set) ref: {
+                        // We allow prongs with errors which are not part of the error set
+                        // being switched on if their prong body is `=> comptime unreachable,`.
+                        const err_name = elem_val.getErrorName(zcu).unwrap().?;
+                        if (item_ty.errorSetHasField(err_name, zcu)) {
+                            break :ref .fromValue(try pt.getCoerced(elem_val, item_ty));
+                        } else if (prong_info.is_comptime_unreach) {
+                            break :ref .fromValue(elem_val);
+                        }
+
+                        const single_err_ty = try pt.singleErrorSetType(err_name);
+                        const elem_single_err_ty = try pt.getCoerced(elem_val, single_err_ty);
+                        break :ref try sema.coerce(block, item_ty, .fromValue(elem_single_err_ty), item_src);
+                    } else .fromValue(elem_val);
+
+                    case_vals.appendAssumeCapacity(elem_ref);
                 }
             } else {
                 const item, extra_index = try sema.resolveSwitchItem(block, item_src, item_ty, item_info, extra_index, switch_inst, prong_info.is_comptime_unreach);
@@ -11828,6 +11849,12 @@ fn resolveSwitchBlock(
                 continue;
             }
             const item_val = sema.resolveValue(item_ref).?;
+
+            // Errors that are not part of the error set will have incorrect types
+            // causing an assertion failure in Value.eql.
+            if (!sema.wantSwitchProngBodyAnalysis(item_ref, operand_ty, tagged_union_originally, err_set, prong_info.is_comptime_unreach)) {
+                continue;
+            }
             if (cond_val.eql(item_val, item_ty, zcu)) {
                 if (err_set) try sema.maybeErrorUnwrapComptime(child_block, prong_body, cond_ref);
                 if (tagged_union_originally and operand_ty.unionFieldType(item_val, zcu).?.isNoReturn(zcu)) {
