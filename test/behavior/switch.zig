@@ -1806,3 +1806,94 @@ test "dense switch else prong" {
     const x: [1]u32 = undefined;
     _ = S.make(.e1, &x);
 }
+
+test "switch array items" {
+    if (builtin.cpu.arch.isSpirv()) return error.SkipZigTest;
+
+    const S = union(enum) {
+        fn doTheTest() !void {
+            try expect(test1(0) == 1);
+            try expect(test1(1) == 1);
+            try expect(test1(2) == 2);
+            try expect(test1(3) == 2);
+            try expect(test1(4) == 2);
+            try expect(test1(5) == 2);
+            try expect(test1(6) == 3);
+            try expect(test1(96) == 3);
+            try expect(test1(97) == 42);
+            try expect(test1(98) == 42);
+            try expect(test1(99) == 42);
+
+            try expect(test2(0) == 3);
+            try expect(test2(6) == 6);
+            try expect(test2(97) == 42);
+        }
+
+        fn test1(arg: u32) u32 {
+            return switch (arg) {
+                0, 1 => 1,
+                [&.{ 97, 98, 99 }] => 42,
+                [&.{}] => 999,
+                2, 3...5 => 2,
+                else => 3,
+            };
+        }
+
+        fn test2(arg: u32) u32 {
+            return switch (arg) {
+                [&.{ 97, 98, 99 }] => 42,
+                [&.{}] => 999,
+                6 => |*ref| ref.*,
+                else => 3,
+            };
+        }
+    };
+    try S.doTheTest();
+    try comptime S.doTheTest();
+}
+
+test "switch array items union operand" {
+    if (builtin.cpu.arch.isSpirv()) return error.SkipZigTest;
+
+    const U = union(enum(u8)) {
+        a: Foo,
+        b: Foo,
+        c: Foo,
+        d: Bar,
+        e: Bar,
+        f,
+        g,
+
+        const Tag = std.meta.Tag(@This());
+
+        const Foo = struct { x: u8 };
+        const Bar = struct { x: u32 };
+
+        const foo_tags: []const Tag = &.{ .a, .b, .c };
+        const bar_tags: []const Tag = &.{ .d, .e };
+        const void_tags: []const Tag = &.{ .f, .g };
+
+        fn doTheTest() !void {
+            try check(.{ .a = .{ .x = 1 } });
+            try check(.{ .b = .{ .x = 1 } });
+            try check(.{ .c = .{ .x = 1 } });
+            try check(.{ .d = .{ .x = 2 } });
+            try check(.{ .e = .{ .x = 2 } });
+            try check(.f);
+            try check(.g);
+        }
+        fn check(u: @This()) !void {
+            switch (u) {
+                [foo_tags] => |foo| {
+                    try expect(foo.x == 1);
+                },
+                [bar_tags] => |bar| {
+                    try expect(bar.x == 2);
+                },
+                [void_tags] => {},
+            }
+        }
+    };
+    try U.doTheTest();
+    try comptime U.doTheTest();
+}

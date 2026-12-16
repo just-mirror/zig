@@ -1421,6 +1421,7 @@ fn analyzeBodyInner(
                     .work_group_id      => try sema.zirWorkItem(          block, extended, extended.opcode),
                     .in_comptime        => try sema.zirInComptime(        block),
                     .closure_get        => try sema.zirClosureGet(        block, extended),
+                    .switch_array_ty    => try sema.zirSwitchArrayTy(     extended),
 
                     .reify_slice_arg_ty        => try sema.zirReifySliceArgTy(      block, extended),
                     .reify_enum_value_slice_ty => try sema.zirReifyEnumValueSliceTy(block, extended),
@@ -9931,6 +9932,39 @@ fn zirSliceSentinelTy(sema: *Sema, block: *Block, inst: Zir.Inst.Index) CompileE
     return Air.internedToRef(sentinel_ty.toIntern());
 }
 
+fn zirSwitchArrayTy(sema: *Sema, extended: Zir.Inst.Extended.InstData) CompileError!Air.Inst.Ref {
+    const pt = sema.pt;
+    const zcu = pt.zcu;
+    const ip = &zcu.intern_pool;
+    const extra = sema.code.extraData(Zir.Inst.UnNode, extended.operand).data;
+    const is_ref = extended.small != 0;
+
+    // Errors checked in `validateSwitchBlock`.
+    const item = sema.resolveInst(extra.operand);
+    const item_ty: Type = item_ty: {
+        const item_ty = sema.typeOf(item);
+        const dereffed_ty = if (is_ref and item_ty.isSinglePointer(zcu)) item_ty.childType(zcu) else item_ty;
+
+        if (dereffed_ty.zigTypeTag(zcu) == .@"union") {
+            dereffed_ty.assertHasLayout(zcu);
+            const union_obj = ip.loadUnionType(dereffed_ty.toIntern());
+            if (union_obj.tag_usage == .tagged) {
+                break :item_ty .fromInterned(union_obj.enum_tag_type);
+            }
+        }
+        break :item_ty dereffed_ty;
+    };
+
+    const slice_ty = try pt.ptrType(.{
+        .child = item_ty.toIntern(),
+        .flags = .{
+            .size = .slice,
+            .is_const = true,
+        },
+    });
+    return Air.internedToRef(slice_ty.toIntern());
+}
+
 fn zirSwitchBlockErrUnion(sema: *Sema, block: *Block, inst: Zir.Inst.Index) CompileError!Air.Inst.Ref {
     const pt = sema.pt;
     const zcu = pt.zcu;
@@ -10316,19 +10350,25 @@ fn analyzeSwitchBlock(
             var case_val_idx: usize = 0;
             var case_it = zir_switch.iterateCases();
             var extra_index = zir_switch.end;
-            while (case_it.next()) |case| {
+            var prong_index: usize = 0;
+            while (case_it.next()) |case| : (prong_index += 1) {
                 const prong_info = case.prong_info;
                 const prong_body = sema.code.bodySlice(extra_index, prong_info.body_len);
                 extra_index += prong_body.len;
+                for (case.item_infos) |item_info| {
+                    if (item_info.bodyLen()) |body_len| extra_index += body_len;
+                }
                 skip_case: {
                     if (!err_set) break :skip_case;
                     // This case might consist of errors which are not in the set
                     // we're switching on. If so we have to skip it!
-                    const item_refs = case_vals[case_val_idx..][0..case.item_infos.len];
+                    const adjustment = if (validated_switch.item_count_adjustments.len != 0) validated_switch.item_count_adjustments[prong_index] else 0;
+                    const adjusted_item_count = @as(i32, @intCast(case.item_infos.len)) + adjustment;
+
+                    const item_refs = case_vals[case_val_idx..][0..@intCast(adjusted_item_count)];
                     case_val_idx += item_refs.len;
                     assert(case.range_infos.len == 0);
-                    for (case.item_infos, item_refs) |item_info, item_ref| {
-                        if (item_info.bodyLen()) |body_len| extra_index += body_len;
+                    for (item_refs) |item_ref| {
                         if (sema.wantSwitchProngBodyAnalysis(item_ref, operand_ty, false, true, prong_info.is_comptime_unreach)) {
                             break :skip_case;
                         }
@@ -10621,8 +10661,12 @@ fn finishSwitchBr(
     } = null;
 
     var cases_len: u32 = 0;
-    while (case_it.next()) |case| {
-        const item_refs = case_vals[case_val_idx..][0..case.item_infos.len];
+    var prong_index: usize = 0;
+    while (case_it.next()) |case| : (prong_index += 1) {
+        const adjustment = if (validated_switch.item_count_adjustments.len != 0) validated_switch.item_count_adjustments[prong_index] else 0;
+        const adjusted_item_count = @as(i32, @intCast(case.item_infos.len)) + adjustment;
+
+        const item_refs = case_vals[case_val_idx..][0..@intCast(adjusted_item_count)];
         case_val_idx += item_refs.len;
         const range_refs: []const [2]Air.Inst.Ref =
             @ptrCast(case_vals[case_val_idx..][0 .. 2 * case.range_infos.len]);
@@ -10631,6 +10675,13 @@ fn finishSwitchBr(
         const prong_info = case.prong_info;
         const prong_body = sema.code.bodySlice(extra_index, prong_info.body_len);
         extra_index += prong_body.len;
+        for (case.item_infos) |item_info| {
+            if (item_info.bodyLen()) |body_len| extra_index += body_len;
+        }
+        for (case.range_infos) |range_info| {
+            if (range_info[0].bodyLen()) |body_len| extra_index += body_len;
+            if (range_info[1].bodyLen()) |body_len| extra_index += body_len;
+        }
 
         // Enough capacity for inlining regular items, we can't really predict
         // how many range items we will end up with (at least not in a safe and
@@ -10642,9 +10693,8 @@ fn finishSwitchBr(
         var emit_bb = false;
         var any_analyze_body = false;
         var is_under_prong = false;
-        for (case.item_infos, item_refs, 0..) |item_info, item_ref, item_i| {
+        for (item_refs, 0..) |item_ref, item_i| {
             if (item_ref == .none) is_under_prong = true;
-            if (item_info.bodyLen()) |body_len| extra_index += body_len;
 
             const analyze_body = sema.wantSwitchProngBodyAnalysis(item_ref, operand_ty, tagged_union_originally, err_set, prong_info.is_comptime_unreach);
             if (analyze_body) any_analyze_body = true;
@@ -10699,10 +10749,7 @@ fn finishSwitchBr(
                 cases_extra.appendSliceAssumeCapacity(@ptrCast(case_block.instructions.items));
             }
         }
-        for (case.range_infos, range_refs, 0..) |range_info, range_ref, range_i| {
-            if (range_info[0].bodyLen()) |body_len| extra_index += body_len;
-            if (range_info[1].bodyLen()) |body_len| extra_index += body_len;
-
+        for (range_refs, 0..) |range_ref, range_i| {
             any_analyze_body = true; // always an integer range, always needs analysis
 
             if (prong_info.is_inline) {
@@ -11090,6 +11137,10 @@ const ValidatedSwitchBlock = struct {
     case_vals: []const Air.Inst.Ref,
     else_case: Zir.UnwrappedSwitchBlock.Case.Else,
     else_err_ty: ?Type,
+    /// Array items can cause `case_vals` to contain more or less items than
+    /// the Zir implies. If non-empty this list contains how much the item count
+    /// for each prong should be adjusted.
+    item_count_adjustments: []const i32,
 
     const Seen = struct {
         enum_fields: []?LazySrcLoc,
@@ -11331,6 +11382,19 @@ fn validateSwitchBlock(
         return sema.fail(block, operand_src, "switch on type '{f}'", .{operand_ty.fmt(zcu)});
     };
 
+    const item_slice_ty: ?Type = ty: {
+        const maybe_switch_array_inst_index = @backingInt(switch_inst) - 2;
+        const tags = sema.code.instructions.items(.tag);
+        const datas = sema.code.instructions.items(.data);
+        if (tags[maybe_switch_array_inst_index] != .extended) break :ty null;
+        const extended = datas[maybe_switch_array_inst_index].extended;
+        if (extended.opcode != .switch_array_ty) break :ty null;
+        const switch_array_ty_index: Zir.Inst.Index = @fromBackingInt(maybe_switch_array_inst_index);
+        const ty_ref = sema.resolveInst(switch_array_ty_index.toRef());
+        break :ty ty_ref.toType();
+    };
+    const has_array_items = item_slice_ty != null;
+
     if (zir_switch.has_continue and !block.isComptime()) {
         if (operand_ty.comptimeOnly(zcu)) {
             // Even if the operand is comptime-known, this `switch` is runtime.
@@ -11349,6 +11413,8 @@ fn validateSwitchBlock(
     const has_under = zir_switch.has_under;
 
     var case_vals: std.ArrayList(Air.Inst.Ref) = try .initCapacity(arena, zir_switch.item_infos.len);
+    const item_count_adjustments: []i32 = try arena.alloc(i32, if (has_array_items) zir_switch.prong_infos.len else 0);
+    @memset(item_count_adjustments, 0);
 
     // Duplicate checking variables later also used for `inline else`.
     var seen: ValidatedSwitchBlock.Seen = .{
@@ -11389,7 +11455,8 @@ fn validateSwitchBlock(
 
     // Validate for duplicate items and invalid ranges.
     var case_it = zir_switch.iterateCases();
-    while (case_it.next()) |case| {
+    var prong_index: usize = 0;
+    while (case_it.next()) |case| : (prong_index += 1) {
         const prong_info = case.prong_info;
         extra_index += prong_info.body_len;
         for (case.item_infos, 0..) |item_info, item_i| {
@@ -11421,6 +11488,18 @@ fn validateSwitchBlock(
                     break :msg msg;
                 });
                 case_vals.appendAssumeCapacity(.none);
+            } else if (item_info.unwrap() == .array) {
+                const item, extra_index = try sema.resolveSwitchItem(block, item_src, item_slice_ty.?, item_info, extra_index, switch_inst, prong_info.is_comptime_unreach);
+
+                const item_arr = try sema.derefSliceAsArray(block, item_src, item.val, .{ .simple = .switch_item });
+                const arr_len: u32 = @intCast(item_arr.typeOf(zcu).arrayLen(zcu));
+                try case_vals.ensureTotalCapacity(arena, case_vals.capacity + arr_len);
+                item_count_adjustments[prong_index] += @as(i32, @intCast(arr_len)) - 1; // -1 since this is the additional length
+                for (0..arr_len) |arr_idx| {
+                    const this_item = try item_arr.elemValue(pt, arr_idx);
+                    try sema.validateSwitchItemOrRange(block, item_src, this_item, null, item_ty, &seen);
+                    case_vals.appendAssumeCapacity(.fromValue(this_item));
+                }
             } else {
                 const item, extra_index = try sema.resolveSwitchItem(block, item_src, item_ty, item_info, extra_index, switch_inst, prong_info.is_comptime_unreach);
                 try sema.validateSwitchItemOrRange(block, item_src, item.val, null, item_ty, &seen);
@@ -11674,6 +11753,7 @@ fn validateSwitchBlock(
         .case_vals = case_vals.items,
         .else_case = else_case,
         .else_err_ty = else_err_ty,
+        .item_count_adjustments = item_count_adjustments,
     };
 }
 
@@ -11717,7 +11797,8 @@ fn resolveSwitchBlock(
         capture: Zir.Inst.SwitchBlock.ProngInfo.Capture,
         has_tag_capture: bool,
     } = null;
-    while (case_it.next()) |case| {
+    var prong_index: usize = 0;
+    while (case_it.next()) |case| : (prong_index += 1) {
         const prong_info = case.prong_info;
         const prong_body = sema.code.bodySlice(extra_index, prong_info.body_len);
         extra_index += prong_body.len;
@@ -11729,7 +11810,10 @@ fn resolveSwitchBlock(
             if (range_info[1].bodyLen()) |body_len| extra_index += body_len;
         }
 
-        const item_refs = case_vals[case_val_idx..][0..case.item_infos.len];
+        const adjustment = if (validated_switch.item_count_adjustments.len != 0) validated_switch.item_count_adjustments[prong_index] else 0;
+        const adjusted_item_count = @as(i32, @intCast(case.item_infos.len)) + adjustment;
+
+        const item_refs = case_vals[case_val_idx..][0..@intCast(adjusted_item_count)];
         case_val_idx += item_refs.len;
         const range_refs: []const [2]Air.Inst.Ref = @ptrCast(case_vals[case_val_idx..][0 .. 2 * case.range_infos.len]);
         case_val_idx += 2 * range_refs.len;
@@ -12603,7 +12687,7 @@ fn resolveSwitchItem(
             } }));
             break :uncoerced .{ uncoerced, err_set_ty };
         },
-        .body_len => |body_len| {
+        .body_len, .array => |body_len| {
             const body = sema.code.bodySlice(extra_index, body_len);
             end += body.len;
 

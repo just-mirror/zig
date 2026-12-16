@@ -657,6 +657,7 @@ pub fn firstToken(tree: Ast, node: Node.Index) TokenIndex {
         .array_type,
         .array_type_sentinel,
         .error_value,
+        .switch_array,
         => return tree.nodeMainToken(n) - end_offset,
 
         .array_init_dot,
@@ -995,7 +996,7 @@ pub fn lastToken(tree: Ast, node: Node.Index) TokenIndex {
         .unwrap_optional,
         .asm_simple,
         => return tree.nodeData(n).node_and_token[1] + end_offset,
-        .grouped_expression, .asm_input => return tree.nodeData(n).node_and_token[1] + end_offset,
+        .grouped_expression, .asm_input, .switch_array => return tree.nodeData(n).node_and_token[1] + end_offset,
         .multiline_string_literal, .error_set_decl => return tree.nodeData(n).token_and_token[1] + end_offset,
         .asm_output => return tree.nodeData(n).opt_node_and_token[1] + end_offset,
         .error_value => return tree.nodeMainToken(n) + 2 + end_offset,
@@ -3487,6 +3488,14 @@ pub const Node = struct {
         ///
         /// The `main_token` field is the `...` token.
         switch_range,
+        /// `[node]`.
+        ///
+        /// The `data` field is a `.node_and_token`:
+        ///   1. a `Node.Index` to the sub-expression
+        ///   2. a `TokenIndex` to the `]` token.
+        ///
+        /// The `main_token` field is the `[` token.
+        switch_array,
         /// `while (a) b`,
         /// `while (a) |x| b`.
         while_simple,

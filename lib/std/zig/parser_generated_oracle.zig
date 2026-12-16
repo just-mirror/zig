@@ -2327,6 +2327,38 @@ const Parser = struct {
             p.i = pos_0;
             if (try p.parseKEYWORD_else()) break :blk_0 true;
             p.i = pos_0;
+            if (try p.parseLBRACKET() and blk_1: {
+                const pos_1 = p.i;
+                const match_1 = try p.parseASTERISK();
+                p.i = pos_1;
+                break :blk_1 !match_1;
+            } and blk_1: {
+                const pos_1 = p.i;
+                const match_1 = try p.parseCOLON();
+                p.i = pos_1;
+                break :blk_1 !match_1;
+            } and blk_1: {
+                const pos_1 = p.i;
+                const match_1 = try p.parseRBRACKET();
+                p.i = pos_1;
+                break :blk_1 !match_1;
+            } and try p.parseExpr() and try p.parseRBRACKET() and blk_1: {
+                const pos_1 = p.i;
+                const match_1 = try p.parsePtrMods();
+                p.i = pos_1;
+                break :blk_1 !match_1;
+            } and blk_1: {
+                const pos_1 = p.i;
+                const match_1 = try p.parsePrefixTypeOpPrefix();
+                p.i = pos_1;
+                break :blk_1 !match_1;
+            } and blk_1: {
+                const pos_1 = p.i;
+                const match_1 = try p.parseErrorUnionExpr();
+                p.i = pos_1;
+                break :blk_1 !match_1;
+            }) break :blk_0 true;
+            p.i = pos_0;
             break :blk_0 false;
         };
     }

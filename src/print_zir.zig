@@ -722,6 +722,14 @@ const Writer = struct {
                 try stream.print("{t})) ", .{c_type});
                 try self.writeSrcNode(stream, src_node);
             },
+            .switch_array_ty => {
+                const is_ref = extended.small != 0;
+                const inst_data = self.code.extraData(Zir.Inst.UnNode, extended.operand).data;
+                if (is_ref) try stream.writeAll("ref ");
+                try self.writeInstRef(stream, inst_data.operand);
+                try stream.writeAll(")) ");
+                try self.writeSrcNode(stream, inst_data.node);
+            },
         }
     }
 
@@ -1780,10 +1788,17 @@ const Writer = struct {
                         extra_index += item_body.len;
                         try self.writeBracedDecl(stream, item_body);
                     },
+                    .array => |body_len| {
+                        try stream.writeByte('[');
+                        const item_body = self.code.bodySlice(extra_index, body_len);
+                        extra_index += item_body.len;
+                        try self.writeBracedDecl(stream, item_body);
+                        try stream.writeByte(']');
+                    },
                 }
             }
             for (case.range_infos, 0..) |range_info, i| {
-                if (i > 0 and case.item_infos.len == 0) try stream.writeAll(", ");
+                if (i > 0 or case.item_infos.len != 0) try stream.writeAll(", ");
                 switch (range_info[0].unwrap()) {
                     .enum_literal => |str_index| {
                         const str = self.code.nullTerminatedString(str_index);
@@ -1799,6 +1814,7 @@ const Writer = struct {
                         extra_index += item_body.len;
                         try self.writeBracedDecl(stream, item_body);
                     },
+                    .array => unreachable, // '[a]...[a]' is not allowed
                 }
                 try stream.writeAll("...");
                 switch (range_info[1].unwrap()) {
@@ -1816,6 +1832,7 @@ const Writer = struct {
                         extra_index += item_body.len;
                         try self.writeBracedDecl(stream, item_body);
                     },
+                    .array => unreachable, // '[a]...[a]' is not allowed
                 }
             }
             try stream.writeAll(" => ");

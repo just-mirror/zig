@@ -547,6 +547,7 @@ fn lvalExpr(gz: *GenZir, scope: *Scope, node: Ast.Node.Index) InnerError!Zir.Ins
         .error_union,
         .merge_error_sets,
         .switch_range,
+        .switch_array,
         .for_range,
         .bit_not,
         .negation,
@@ -1114,6 +1115,7 @@ fn expr(gz: *GenZir, scope: *Scope, ri: ResultInfo, node: Ast.Node.Index) InnerE
         .array_access => return arrayAccess(gz, scope, ri, node),
         .@"comptime" => return comptimeExprAst(gz, scope, ri, node),
         .@"switch", .switch_comma => return switchExpr(gz, scope, ri.br(), node, tree.fullSwitch(node).?, .none),
+        .switch_array => return expr(gz, scope, ri, tree.nodeData(node).node_and_token[0]),
 
         .@"nosuspend" => return nosuspendExpr(gz, scope, ri, node),
         .@"suspend" => return suspendExpr(gz, scope, node),
@@ -7167,6 +7169,7 @@ fn switchExpr(
     var total_ranges_len: usize = 0;
     var else_case_node: Ast.Node.OptionalIndex = .none;
     var underscore_node: Ast.Node.OptionalIndex = .none;
+    var array_item_node: Ast.Node.OptionalIndex = .none;
     for (case_nodes) |case_node| {
         const case = tree.fullSwitchCase(case_node).?;
         if (case.payload_token) |payload_token| {
@@ -7222,6 +7225,10 @@ fn switchExpr(
                     case_has_ranges = true;
                 },
                 .string_literal => return astgen.failNode(val, "cannot switch on strings", .{}),
+                .switch_array => {
+                    total_items_len += 1;
+                    if (array_item_node == .none) array_item_node = val.toOptional();
+                },
                 else => |tag| {
                     total_items_len += 1;
                     if (tag == .identifier and
@@ -7341,6 +7348,14 @@ fn switchExpr(
         try reachableExpr(parent_gz, scope, operand_ri, operand_node, switch_node)
     else
         try expr(parent_gz, scope, operand_ri, operand_node);
+
+    const array_item_ri: ResultInfo = if (array_item_node.unwrap()) |array_node| ri: {
+        const slice_ty = try parent_gz.addExtendedPayloadSmall(.switch_array_ty, @intFromBool(any_payload_is_ref), Zir.Inst.UnNode{
+            .node = parent_gz.nodeIndexToRelative(array_node),
+            .operand = raw_operand,
+        });
+        break :ri .{ .rl = .{ .coerced_ty = slice_ty } };
+    } else undefined;
 
     // Sema expects a dbg_stmt immediately before any kind of switch_block inst.
     try emitDbgStmtForceCurrentIndex(parent_gz, operand_lc);
@@ -7610,12 +7625,14 @@ fn switchExpr(
                         const str_index = try astgen.identAsString(ident_token);
                         break :blk .wrap(.{ .error_value = str_index });
                     },
-                    else => if (value.toOptional() == underscore_node) {
+                    else => |tag| if (value.toOptional() == underscore_node) {
                         break :blk .wrap(.under);
                     } else {
                         scratch_scope.instructions_top = parent_gz.instructions.items.len;
                         defer scratch_scope.unstack();
-                        const item_result = try fullBodyExpr(&scratch_scope, scope, item_ri, item, .normal);
+
+                        const this_ri = if (tag == .switch_array) array_item_ri else item_ri;
+                        const item_result = try fullBodyExpr(&scratch_scope, scope, this_ri, item, .normal);
                         if (!scratch_scope.endsWithNoReturn()) {
                             _ = try scratch_scope.addBreakWithSrcNode(.break_inline, switch_block, item_result, item);
                         }
@@ -7623,6 +7640,8 @@ fn switchExpr(
                         const body_len = astgen.countBodyLenAfterFixupsExtraRefs(item_slice, &.{switch_block});
                         try payloads.ensureUnusedCapacity(gpa, body_len);
                         astgen.appendBodyWithFixupsExtraRefsArrayList(payloads, item_slice, &.{switch_block});
+
+                        if (tag == .switch_array) break :blk .wrap(.{ .array = body_len });
                         break :blk .wrap(.{ .body_len = body_len });
                     },
                 };
@@ -10505,6 +10524,7 @@ fn nodeMayEvalToError(tree: *const Ast, start_node: Ast.Node.Index) BuiltinFn.Ev
             .struct_init_dot_comma,
             .struct_init,
             .struct_init_comma,
+            .switch_array,
             => return .never,
 
             // Forward the question to the LHS sub-expression.

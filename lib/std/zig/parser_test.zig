@@ -7210,6 +7210,35 @@ test "zig fmt: nested array init with asm" {
     );
 }
 
+test "zig fmt: switch array cases" {
+    try testTransform(
+        \\test {
+        \\switch (arg) {
+        \\    [foo] => { },
+        \\    [
+        \\bar], [
+        \\    baz] => { }
+        \\}
+        \\}
+    ,
+        \\test {
+        \\    switch (arg) {
+        \\        [foo] => {},
+        \\        [bar], [baz] => {},
+        \\    }
+        \\}
+        \\
+    );
+    try testCanonical(
+        \\test {
+        \\    switch (arg) {
+        \\        []u8, [:0]u8, [*]u8, [4]u8, []const u8, [5] => {},
+        \\    }
+        \\}
+        \\
+    );
+}
+
 test "recovery: top level" {
     try testError(
         \\test "" {inline}

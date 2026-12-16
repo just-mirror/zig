@@ -477,6 +477,7 @@ fn expr(astrl: *AstRlAnnotate, node: Ast.Node.Index, block: ?*Block, ri: ResultI
         => return astrl.expr(tree.nodeData(node).node, block, ri),
         .grouped_expression,
         .unwrap_optional,
+        .switch_array,
         => return astrl.expr(tree.nodeData(node).node_and_token[0], block, ri),
 
         .block_two,

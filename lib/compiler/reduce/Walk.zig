@@ -407,7 +407,7 @@ fn walkExpression(w: *Walk, node: Ast.Node.Index) Error!void {
             }
         },
 
-        .grouped_expression => {
+        .grouped_expression, .switch_array => {
             try walkExpression(w, ast.nodeData(node).node_and_token[0]);
         },
 
