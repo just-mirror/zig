@@ -1920,3 +1920,23 @@ test "switch array items error set operand" {
     try S.check(error.A);
     try comptime S.checkComptime(error.A);
 }
+
+test "switch array items OPV" {
+    if (builtin.cpu.arch.isSpirv()) return error.SkipZigTest;
+
+    const S = struct {
+        fn doTheTest() !void {
+            try expect(check(.a, false) == 2);
+        }
+
+        const E = enum { a };
+        fn check(x: E, again: bool) u8 {
+            return loop: switch (x) {
+                [&.{}] => 1,
+                .a => if (again) continue :loop .a else 2,
+            };
+        }
+    };
+    try S.doTheTest();
+    try comptime S.doTheTest();
+}

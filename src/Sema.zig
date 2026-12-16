@@ -10355,8 +10355,8 @@ fn analyzeSwitchBlock(
             var case_val_idx: usize = 0;
             var case_it = zir_switch.iterateCases();
             var extra_index = zir_switch.end;
-            var prong_index: usize = 0;
-            while (case_it.next()) |case| : (prong_index += 1) {
+            var parsed_item_index: usize = 0;
+            while (case_it.next()) |case| {
                 const prong_info = case.prong_info;
                 const prong_body = sema.code.bodySlice(extra_index, prong_info.body_len);
                 extra_index += prong_body.len;
@@ -10364,13 +10364,18 @@ fn analyzeSwitchBlock(
                     if (item_info.bodyLen()) |body_len| extra_index += body_len;
                 }
                 skip_case: {
+                    const item_count = if (validated_switch.actual_item_counts.len != 0) validated_switch.actual_item_counts[parsed_item_index] else 1;
+                    parsed_item_index += 1;
+
+                    // If this is an array case that evaluated to an empty slice
+                    // then it can't be the prong we're looking for.
+                    if (item_count == 0) continue;
+
                     if (!err_set) break :skip_case;
                     // This case might consist of errors which are not in the set
                     // we're switching on. If so we have to skip it!
-                    const adjustment = if (validated_switch.item_count_adjustments.len != 0) validated_switch.item_count_adjustments[prong_index] else 0;
-                    const adjusted_item_count = @as(i32, @intCast(case.item_infos.len)) + adjustment;
 
-                    const item_refs = case_vals[case_val_idx..][0..@intCast(adjusted_item_count)];
+                    const item_refs = case_vals[case_val_idx..][0..item_count];
                     case_val_idx += item_refs.len;
                     assert(case.range_infos.len == 0);
                     for (item_refs) |item_ref| {
@@ -10666,33 +10671,34 @@ fn finishSwitchBr(
     } = null;
 
     var cases_len: u32 = 0;
-    var prong_index: usize = 0;
-    while (case_it.next()) |case| : (prong_index += 1) {
-        const adjustment = if (validated_switch.item_count_adjustments.len != 0) validated_switch.item_count_adjustments[prong_index] else 0;
-        const adjusted_item_count = @as(i32, @intCast(case.item_infos.len)) + adjustment;
-
-        const item_refs = case_vals[case_val_idx..][0..@intCast(adjusted_item_count)];
-        case_val_idx += item_refs.len;
-        const range_refs: []const [2]Air.Inst.Ref =
-            @ptrCast(case_vals[case_val_idx..][0 .. 2 * case.range_infos.len]);
-        case_val_idx += 2 * range_refs.len;
-
+    var parsed_item_index: usize = 0;
+    while (case_it.next()) |case| {
         const prong_info = case.prong_info;
         const prong_body = sema.code.bodySlice(extra_index, prong_info.body_len);
         extra_index += prong_body.len;
+
+        var item_count: u32 = 0;
         for (case.item_infos) |item_info| {
             if (item_info.bodyLen()) |body_len| extra_index += body_len;
+            item_count += if (validated_switch.actual_item_counts.len != 0) validated_switch.actual_item_counts[parsed_item_index] else 1;
+            parsed_item_index += 1;
         }
         for (case.range_infos) |range_info| {
             if (range_info[0].bodyLen()) |body_len| extra_index += body_len;
             if (range_info[1].bodyLen()) |body_len| extra_index += body_len;
         }
 
+        const item_refs = case_vals[case_val_idx..][0..item_count];
+        case_val_idx += item_refs.len;
+        const range_refs: []const [2]Air.Inst.Ref =
+            @ptrCast(case_vals[case_val_idx..][0 .. 2 * case.range_infos.len]);
+        case_val_idx += 2 * range_refs.len;
+
         // Enough capacity for inlining regular items, we can't really predict
         // how many range items we will end up with (at least not in a safe and
         // cheap manner) so we allocate on demand for those.
         if (prong_info.is_inline) {
-            try branch_hints.ensureUnusedCapacity(gpa, @intCast(case.item_infos.len));
+            try branch_hints.ensureUnusedCapacity(gpa, @intCast(item_refs.len));
         }
 
         var emit_bb = false;
@@ -10736,6 +10742,7 @@ fn finishSwitchBr(
                         validated_switch.else_err_ty,
                         switch_inst,
                         zir_switch,
+                        validated_switch,
                     );
                     _ = try case_block.addNoOp(.unreach);
                     break :hint .cold; // unreachable branches are cold
@@ -10808,6 +10815,7 @@ fn finishSwitchBr(
                         validated_switch.else_err_ty,
                         switch_inst,
                         zir_switch,
+                        validated_switch,
                     );
                     try branch_hints.append(gpa, prong_hint);
 
@@ -10861,6 +10869,7 @@ fn finishSwitchBr(
                 validated_switch.else_err_ty,
                 switch_inst,
                 zir_switch,
+                validated_switch,
             );
             _ = try case_block.addNoOp(.unreach);
             break :hint .cold; // unreachable branches are cold
@@ -10948,6 +10957,7 @@ fn finishSwitchBr(
                         validated_switch.else_err_ty,
                         switch_inst,
                         zir_switch,
+                        validated_switch,
                     );
                     _ = try case_block.addNoOp(.unreach);
                     break :hint .cold; // unreachable branches are cold
@@ -11008,6 +11018,7 @@ fn finishSwitchBr(
                     validated_switch.else_err_ty,
                     switch_inst,
                     zir_switch,
+                    validated_switch,
                 );
                 _ = try case_block.addNoOp(.unreach);
                 break :hint .cold; // unreachable branches are cold
@@ -11093,6 +11104,7 @@ fn finishSwitchBr(
                     validated_switch.else_err_ty,
                     switch_inst,
                     zir_switch,
+                    validated_switch,
                 );
             }
             // We still need a terminator in this block, but we have proven
@@ -11143,9 +11155,9 @@ const ValidatedSwitchBlock = struct {
     else_case: Zir.UnwrappedSwitchBlock.Case.Else,
     else_err_ty: ?Type,
     /// Array items can cause `case_vals` to contain more or less items than
-    /// the Zir implies. If non-empty this list contains how much the item count
-    /// for each prong should be adjusted.
-    item_count_adjustments: []const i32,
+    /// the Zir implies. If non-empty this list contains many actual items
+    /// are in every parsed item.
+    actual_item_counts: []const u32,
 
     const Seen = struct {
         enum_fields: []?LazySrcLoc,
@@ -11418,8 +11430,8 @@ fn validateSwitchBlock(
     const has_under = zir_switch.has_under;
 
     var case_vals: std.ArrayList(Air.Inst.Ref) = try .initCapacity(arena, zir_switch.item_infos.len);
-    const item_count_adjustments: []i32 = try arena.alloc(i32, if (has_array_items) zir_switch.prong_infos.len else 0);
-    @memset(item_count_adjustments, 0);
+    const actual_item_counts: []u32 = try arena.alloc(u32, if (has_array_items) zir_switch.item_infos.len else 0);
+    @memset(actual_item_counts, 1);
 
     // Duplicate checking variables later also used for `inline else`.
     var seen: ValidatedSwitchBlock.Seen = .{
@@ -11460,8 +11472,8 @@ fn validateSwitchBlock(
 
     // Validate for duplicate items and invalid ranges.
     var case_it = zir_switch.iterateCases();
-    var prong_index: usize = 0;
-    while (case_it.next()) |case| : (prong_index += 1) {
+    var parsed_item_index: usize = 0;
+    while (case_it.next()) |case| {
         const prong_info = case.prong_info;
         extra_index += prong_info.body_len;
         for (case.item_infos, 0..) |item_info, item_i| {
@@ -11493,15 +11505,31 @@ fn validateSwitchBlock(
                     break :msg msg;
                 });
                 case_vals.appendAssumeCapacity(.none);
+                parsed_item_index += 1;
             } else if (item_info.unwrap() == .array) {
                 const item, extra_index = try sema.resolveSwitchItem(block, item_src, item_slice_ty.?, item_info, extra_index, switch_inst, prong_info.is_comptime_unreach);
 
                 const item_arr = try sema.derefSliceAsArray(block, item_src, item.val, .{ .simple = .switch_item });
                 const arr_len: u32 = @intCast(item_arr.typeOf(zcu).arrayLen(zcu));
+
                 try case_vals.ensureTotalCapacity(arena, case_vals.capacity + arr_len);
-                item_count_adjustments[prong_index] += @as(i32, @intCast(arr_len)) - 1; // -1 since this is the additional length
+                switch (item_ty.zigTypeTag(zcu)) {
+                    .error_set => {
+                        try seen.errors.ensureTotalCapacity(arena, seen.errors.capacity() + arr_len);
+                    },
+                    .int, .comptime_int, .@"union", .@"struct" => {
+                        try seen.ranges.list.ensureTotalCapacity(arena, seen.ranges.list.capacity + arr_len);
+                    },
+                    .enum_literal, .@"fn", .pointer, .type => {
+                        try seen.sparse_values.ensureTotalCapacity(arena, seen.sparse_values.capacity() + arr_len);
+                    },
+                    else => {},
+                }
+
+                actual_item_counts[parsed_item_index] = 0;
                 for (0..arr_len) |arr_idx| {
-                    const elem_val = try item_arr.elemValue(pt, arr_idx);
+                    const elem_val_maybe_undef = try item_arr.elemValue(pt, arr_idx);
+                    const elem_val = try sema.resolveConstDefinedValue(block, item_src, .fromValue(elem_val_maybe_undef), .{ .simple = .switch_item });
                     try sema.validateSwitchItemOrRange(block, item_src, elem_val, null, item_ty, &seen);
 
                     const elem_ref: Air.Inst.Ref = if (item_ty.zigTypeTag(zcu) == .error_set) ref: {
@@ -11520,11 +11548,14 @@ fn validateSwitchBlock(
                     } else .fromValue(elem_val);
 
                     case_vals.appendAssumeCapacity(elem_ref);
+                    actual_item_counts[parsed_item_index] += 1;
                 }
+                parsed_item_index += 1;
             } else {
                 const item, extra_index = try sema.resolveSwitchItem(block, item_src, item_ty, item_info, extra_index, switch_inst, prong_info.is_comptime_unreach);
                 try sema.validateSwitchItemOrRange(block, item_src, item.val, null, item_ty, &seen);
                 case_vals.appendAssumeCapacity(item.ref);
+                parsed_item_index += 1;
             }
         }
         for (case.range_infos, 0..) |range_info, range_i| {
@@ -11774,7 +11805,7 @@ fn validateSwitchBlock(
         .case_vals = case_vals.items,
         .else_case = else_case,
         .else_err_ty = else_err_ty,
-        .item_count_adjustments = item_count_adjustments,
+        .actual_item_counts = actual_item_counts,
     };
 }
 
@@ -11818,23 +11849,23 @@ fn resolveSwitchBlock(
         capture: Zir.Inst.SwitchBlock.ProngInfo.Capture,
         has_tag_capture: bool,
     } = null;
-    var prong_index: usize = 0;
-    while (case_it.next()) |case| : (prong_index += 1) {
+    var parsed_item_index: usize = 0;
+    while (case_it.next()) |case| {
         const prong_info = case.prong_info;
         const prong_body = sema.code.bodySlice(extra_index, prong_info.body_len);
         extra_index += prong_body.len;
+        var item_count: u32 = 0;
         for (case.item_infos) |item_info| {
             if (item_info.bodyLen()) |body_len| extra_index += body_len;
+            item_count += if (validated_switch.actual_item_counts.len != 0) validated_switch.actual_item_counts[parsed_item_index] else 1;
+            parsed_item_index += 1;
         }
         for (case.range_infos) |range_info| {
             if (range_info[0].bodyLen()) |body_len| extra_index += body_len;
             if (range_info[1].bodyLen()) |body_len| extra_index += body_len;
         }
 
-        const adjustment = if (validated_switch.item_count_adjustments.len != 0) validated_switch.item_count_adjustments[prong_index] else 0;
-        const adjusted_item_count = @as(i32, @intCast(case.item_infos.len)) + adjustment;
-
-        const item_refs = case_vals[case_val_idx..][0..@intCast(adjusted_item_count)];
+        const item_refs = case_vals[case_val_idx..][0..item_count];
         case_val_idx += item_refs.len;
         const range_refs: []const [2]Air.Inst.Ref = @ptrCast(case_vals[case_val_idx..][0 .. 2 * case.range_infos.len]);
         case_val_idx += 2 * range_refs.len;
@@ -11883,6 +11914,7 @@ fn resolveSwitchBlock(
                     merges,
                     switch_inst,
                     zir_switch,
+                    validated_switch,
                 );
             }
         }
@@ -11913,6 +11945,7 @@ fn resolveSwitchBlock(
                     merges,
                     switch_inst,
                     zir_switch,
+                    validated_switch,
                 );
             }
         }
@@ -11948,6 +11981,7 @@ fn resolveSwitchBlock(
             merges,
             switch_inst,
             zir_switch,
+            validated_switch,
         );
     }
 
@@ -11988,6 +12022,7 @@ fn resolveSwitchBlock(
         merges,
         switch_inst,
         zir_switch,
+        validated_switch,
     );
 }
 
@@ -12090,6 +12125,7 @@ fn resolveSwitchProng(
     merges: *Block.Merges,
     switch_inst: Zir.Inst.Index,
     zir_switch: *const Zir.UnwrappedSwitchBlock,
+    validated_switch: *const ValidatedSwitchBlock,
 ) CompileError!Air.Inst.Ref {
     const src_node_offset = zir_switch.switch_src_node_offset;
     const src = block.nodeOffset(src_node_offset);
@@ -12110,6 +12146,7 @@ fn resolveSwitchProng(
         has_tag_capture,
         prong_items,
         else_err_ty,
+        validated_switch,
     );
 
     const payload_inst = if (capture != .none) inst: {
@@ -12171,6 +12208,7 @@ fn analyzeSwitchProng(
     else_err_ty: ?Type,
     switch_inst: Zir.Inst.Index,
     zir_switch: *const Zir.UnwrappedSwitchBlock,
+    validated_switch: *const ValidatedSwitchBlock,
 ) CompileError!std.lang.BranchHint {
     const pt = sema.pt;
     const zcu = pt.zcu;
@@ -12198,6 +12236,7 @@ fn analyzeSwitchProng(
         has_tag_capture,
         prong_items,
         else_err_ty,
+        validated_switch,
     );
 
     const payload_inst = if (capture != .none) inst: {
@@ -12231,6 +12270,7 @@ fn analyzeSwitchCaptures(
     has_tag_capture: bool,
     prong_items: SwitchProngItems,
     else_err_ty: ?Type,
+    validated_switch: *const ValidatedSwitchBlock,
 ) CompileError!struct {
     payload_ref: Air.Inst.Ref,
     tag_ref: Air.Inst.Ref,
@@ -12281,6 +12321,7 @@ fn analyzeSwitchCaptures(
             capture == .by_ref,
             capture_src,
             prong_items,
+            validated_switch,
         );
 
         const tag_ref: Air.Inst.Ref = tag_ref: {
@@ -12420,6 +12461,7 @@ fn analyzeSwitchPayloadCaptureTaggedUnion(
     capture_by_ref: bool,
     capture_src: LazySrcLoc,
     prong_items: SwitchProngItems,
+    validated_switch: *const ValidatedSwitchBlock,
 ) CompileError!Air.Inst.Ref {
     const pt = sema.pt;
     const zcu = pt.zcu;
@@ -12463,15 +12505,32 @@ fn analyzeSwitchPayloadCaptureTaggedUnion(
         }
 
         const item_srcs = try sema.arena.alloc(?LazySrcLoc, item_refs.len);
-        for (item_srcs, 0..) |*item_src, item_i| {
-            item_src.* = .{
-                .baseline = capture_src.baseline,
-                .offset = .{ .switch_case_item = .{
-                    .switch_node_offset = switch_node_offset,
-                    .case_idx = capture_src.offset.switch_capture.case_idx,
-                    .item_idx = .{ .kind = .single, .value = @intCast(item_i) },
-                } },
-            };
+        if (validated_switch.actual_item_counts.len != 0) {
+            var actual_index: u32 = 0;
+            for (validated_switch.actual_item_counts, 0..) |actual_count, parsed_item_index| {
+                for (0..actual_count) |_| {
+                    item_srcs[actual_index] = .{
+                        .baseline = capture_src.baseline,
+                        .offset = .{ .switch_case_item = .{
+                            .switch_node_offset = switch_node_offset,
+                            .case_idx = capture_src.offset.switch_capture.case_idx,
+                            .item_idx = .{ .kind = .single, .value = @intCast(parsed_item_index) },
+                        } },
+                    };
+                    actual_index += 1;
+                }
+            }
+        } else {
+            for (item_srcs, 0..) |*item_src, item_i| {
+                item_src.* = .{
+                    .baseline = capture_src.baseline,
+                    .offset = .{ .switch_case_item = .{
+                        .switch_node_offset = switch_node_offset,
+                        .case_idx = capture_src.offset.switch_capture.case_idx,
+                        .item_idx = .{ .kind = .single, .value = @intCast(item_i) },
+                    } },
+                };
+            }
         }
 
         break :capture_ty sema.resolvePeerTypes(

@@ -78,3 +78,56 @@ const a: [5] = 1;
 #check errors {
 test.zig:1:10: error: array type missing element type
 #}
+
+#write test.zig {
+export fn f(x: u8) u8 {
+    return switch (x) {
+        [&.{ 1, undefined }] => 1,
+        else => 0,
+    };
+}
+#}
+#update
+#check errors {
+test.zig:3:9: error: use of undefined value here causes illegal behavior
+#}
+
+#write test.zig {
+const U = union(enum) { a: u8, b: bool, c: u32 };
+fn f(x: U) void {
+    switch (x) {
+        [&.{ .a, .b }], .c => |v| _ = v,
+    }
+}
+export fn entry() void { f(.{ .a = 1 }); }
+#}
+#update
+#check errors {
+test.zig:4:32: error: capture group with incompatible types
+test.zig:4:32: note: incompatible types: 'u8' and 'bool'
+test.zig:4:9: note: type 'u8' here
+test.zig:4:9: note: type 'bool' here
+#}
+
+#write test.zig {
+export fn f(x: u8) u8 {
+    return switch (x) {
+        [&.{ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 }] => 1,
+        else => 0,
+    };
+}
+#}
+#update
+#check errors ""
+
+#write test.zig {
+const E = enum(u8) { t0, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12 };
+export fn f(x: E) u8 {
+    return switch (x) {
+        inline [&.{ .t0, .t1, .t2, .t3, .t4, .t5, .t6, .t7, .t8, .t9, .t10, .t11 }] => 1,
+        else => 0,
+    };
+}
+#}
+#update
+#check errors ""
