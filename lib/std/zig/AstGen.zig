@@ -7350,7 +7350,13 @@ fn switchExpr(
         try expr(parent_gz, scope, operand_ri, operand_node);
 
     const array_item_ri: ResultInfo = if (array_item_node.unwrap()) |array_node| ri: {
-        const slice_ty = try parent_gz.addExtendedPayloadSmall(.switch_array_ty, @intFromBool(any_payload_is_ref), Zir.Inst.UnNode{
+        const kind: Zir.Inst.SwitchArrayTy = if (any_payload_is_ref)
+            .ref
+        else if (needs_non_err_handling)
+            .error_union
+        else
+            .normal;
+        const slice_ty = try parent_gz.addExtendedPayloadSmall(.switch_array_ty, @backingInt(kind), Zir.Inst.UnNode{
             .node = parent_gz.nodeIndexToRelative(array_node),
             .operand = raw_operand,
         });

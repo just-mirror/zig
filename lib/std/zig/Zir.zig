@@ -2207,7 +2207,7 @@ pub const Inst = struct {
         deprecated,
         /// Creates a slice type based on the type of its operand.
         /// `operand` is payload index to `UnNode`.
-        /// `small` is `is_ref: bool`.
+        /// `small` is an `Inst.SwitchArrayTy`.
         switch_array_ty,
 
         pub const InstData = struct {
@@ -3679,6 +3679,12 @@ pub const Inst = struct {
     pub const InplaceOp = enum(u16) {
         add_eq,
         sub_eq,
+    };
+
+    pub const SwitchArrayTy = enum(u16) {
+        normal,
+        ref,
+        error_union,
     };
 
     /// Trailing:

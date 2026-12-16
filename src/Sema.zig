@@ -9937,13 +9937,19 @@ fn zirSwitchArrayTy(sema: *Sema, extended: Zir.Inst.Extended.InstData) CompileEr
     const zcu = pt.zcu;
     const ip = &zcu.intern_pool;
     const extra = sema.code.extraData(Zir.Inst.UnNode, extended.operand).data;
-    const is_ref = extended.small != 0;
+    const kind: Zir.Inst.SwitchArrayTy = @fromBackingInt(extended.small);
 
     // Errors checked in `validateSwitchBlock`.
     const item = sema.resolveInst(extra.operand);
     const item_ty: Type = item_ty: {
         const item_ty = sema.typeOf(item);
-        const dereffed_ty = if (is_ref and item_ty.isSinglePointer(zcu)) item_ty.childType(zcu) else item_ty;
+        if (kind == .error_union) {
+            if (item_ty.zigTypeTag(zcu) == .error_union) {
+                break :item_ty item_ty.errorUnionSet(zcu);
+            }
+            break :item_ty item_ty;
+        }
+        const dereffed_ty = if (kind == .ref and item_ty.isSinglePointer(zcu)) item_ty.childType(zcu) else item_ty;
 
         switch (dereffed_ty.zigTypeTag(zcu)) {
             .@"union" => {
