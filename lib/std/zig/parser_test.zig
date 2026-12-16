@@ -7210,7 +7210,7 @@ test "zig fmt: nested array init with asm" {
     );
 }
 
-test "zig fmt: switch array cases" {
+test "zig fmt: switch array items" {
     try testTransform(
         \\test {
         \\switch (arg) {
@@ -7232,8 +7232,10 @@ test "zig fmt: switch array cases" {
     try testCanonical(
         \\test {
         \\    switch (arg) {
-        \\        []u8, [:0]u8, [*]u8, [4]u8, []const u8, [5] => {},
+        \\        []u8, [:0]u8, [*]u8, [4]u8, []const u8, [5], [6]...[7] => {},
+        \\        []u8 == []u8 => {},
         \\    }
+        \\    const a: [5] = 1;
         \\}
         \\
     );
@@ -7527,6 +7529,33 @@ test "ampersand" {
         \\ _ = bar & &&foo, 
         \\ _ = &&foo, 
     , &.{});
+}
+
+test "recovery: switch array item" {
+    try testError(
+        \\export fn f(x: u8) u8 {
+        \\    return switch (x) {
+        \\        [] => 1,
+        \\        else => 0,
+        \\    };
+        \\}
+    , &[_]Error{
+        .expected_type_expr,
+        .expected_type_expr,
+        .expected_token,
+    });
+    try testError(
+        \\export fn f(x: u8) u8 {
+        \\    return switch (x) {
+        \\        [&.{ 1, 2 }:missing] => 1,
+        \\        else => 0,
+        \\    };
+        \\}
+    , &[_]Error{
+        .expected_type_expr,
+        .expected_type_expr,
+        .expected_token,
+    });
 }
 
 test "Ast: pointer types with subexprs containing qualifiers" {

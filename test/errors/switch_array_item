@@ -70,3 +70,11 @@ pub export fn entry() u32 {
 test.zig:4:9: error: expected type 'error{A,B,C}', found 'error{Invalid1}'
 test.zig:4:9: note: 'error.Invalid1' not a member of destination error set
 #}
+
+#write test.zig {
+const a: [5] = 1;
+#}
+#update
+#check errors {
+test.zig:1:10: error: array type missing element type
+#}
