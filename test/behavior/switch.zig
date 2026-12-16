@@ -1940,3 +1940,26 @@ test "switch array items OPV" {
     try S.doTheTest();
     try comptime S.doTheTest();
 }
+
+test "switch array items error union" {
+    if (builtin.cpu.arch.isSpirv()) return error.SkipZigTest;
+
+    const S = struct {
+        fn doTheTest() !void {
+            try expect(check(error.A) == 1);
+            try expect(check(error.B) == 1);
+            try expect(check(error.C) == 2);
+        }
+
+        const E = error{ A, B, C };
+        const items: []const E = &.{ error.A, error.B };
+        fn check(x: E!u8) u8 {
+            return x catch |err| switch (err) {
+                [&.{ error.A, error.B }] => 1,
+                else => 2,
+            };
+        }
+    };
+    try S.doTheTest();
+    try comptime S.doTheTest();
+}
