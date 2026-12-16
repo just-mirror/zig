@@ -43,3 +43,30 @@ export fn entry() u32 {
 #check errors {
 test.zig:5:9: error: expected type '[]const test.entry.E', found 'comptime_int'
 #}
+
+#write test.zig {
+pub export fn entry() u32 {
+    const E = error {A, B, C};
+    return switch (E.A) {
+        [&.{ error.B, error.Invalid1 }] => comptime unreachable,
+        else => 2,
+    };
+}
+#}
+#update
+#check errors ""
+
+#write test.zig {
+pub export fn entry() u32 {
+    const E = error {A, B, C};
+    return switch (E.A) {
+        [&.{ error.B, error.Invalid1 }] => 3,
+        else => 2,
+    };
+}
+#}
+#update
+#check errors {
+test.zig:4:9: error: expected type 'error{A,B,C}', found 'error{Invalid1}'
+test.zig:4:9: note: 'error.Invalid1' not a member of destination error set
+#}
