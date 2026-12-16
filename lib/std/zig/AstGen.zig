@@ -1115,7 +1115,7 @@ fn expr(gz: *GenZir, scope: *Scope, ri: ResultInfo, node: Ast.Node.Index) InnerE
         .array_access => return arrayAccess(gz, scope, ri, node),
         .@"comptime" => return comptimeExprAst(gz, scope, ri, node),
         .@"switch", .switch_comma => return switchExpr(gz, scope, ri.br(), node, tree.fullSwitch(node).?, .none),
-        .switch_array => return expr(gz, scope, ri, tree.nodeData(node).node_and_token[0]),
+        .switch_array => return astgen.failNode(node, "array type missing element type", .{}),
 
         .@"nosuspend" => return nosuspendExpr(gz, scope, ri, node),
         .@"suspend" => return suspendExpr(gz, scope, node),
@@ -7631,8 +7631,14 @@ fn switchExpr(
                         scratch_scope.instructions_top = parent_gz.instructions.items.len;
                         defer scratch_scope.unstack();
 
-                        const this_ri = if (tag == .switch_array) array_item_ri else item_ri;
-                        const item_result = try fullBodyExpr(&scratch_scope, scope, this_ri, item, .normal);
+                        if (tag == .switch_array and is_range) {
+                            return astgen.failNode(item, "switch array item only allowed in non-range cases", .{});
+                        }
+
+                        const item_result = if (tag == .switch_array)
+                            try expr(&scratch_scope, scope, array_item_ri, tree.nodeData(item).node_and_token[0])
+                        else
+                            try fullBodyExpr(&scratch_scope, scope, item_ri, item, .normal);
                         if (!scratch_scope.endsWithNoReturn()) {
                             _ = try scratch_scope.addBreakWithSrcNode(.break_inline, switch_block, item_result, item);
                         }

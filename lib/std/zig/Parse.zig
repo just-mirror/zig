@@ -1979,95 +1979,30 @@ fn parseTypeExpr(p: *Parse) Error!?Node.Index {
                 });
             }
         },
-        .l_bracket => return p.parseArrayTypeOrItem(false),
-        else => return p.parseErrorUnionExpr(),
-    }
-}
-
-fn parseArrayTypeOrItem(p: *Parse, allow_array_item: bool) Error!?Node.Index {
-    switch (p.tokenTag(p.tok_i + 1)) {
-        .asterisk => {
-            const l_bracket = p.nextToken();
-            _ = p.nextToken();
-            var sentinel: ?Node.Index = null;
-            if (p.eatToken(.identifier)) |ident| {
-                const ident_start: usize = p.tokenStart(ident);
-                const next = ident_start + 1;
-                const continues_identifier = next < p.source.len and
-                    (std.ascii.isAlphanumeric(p.source[next]) or p.source[next] == '_');
-                const is_c = p.source[ident_start] == 'c' and !continues_identifier;
-                if (!is_c) {
-                    p.tok_i -= 1;
+        .l_bracket => switch (p.tokenTag(p.tok_i + 1)) {
+            .asterisk => {
+                const l_bracket = p.nextToken();
+                _ = p.nextToken();
+                var sentinel: ?Node.Index = null;
+                if (p.eatToken(.identifier)) |ident| {
+                    const ident_start: usize = p.tokenStart(ident);
+                    const next = ident_start + 1;
+                    const continues_identifier = next < p.source.len and
+                        (std.ascii.isAlphanumeric(p.source[next]) or p.source[next] == '_');
+                    const is_c = p.source[ident_start] == 'c' and !continues_identifier;
+                    if (!is_c) {
+                        p.tok_i -= 1;
+                    }
+                } else if (p.eatToken(.colon)) |_| {
+                    sentinel = try p.expectExpr();
                 }
-            } else if (p.eatToken(.colon)) |_| {
-                sentinel = try p.expectExpr();
-            }
-            _ = try p.expectToken(.r_bracket);
-            const mods = try p.parsePtrModifiers(.byte_align);
-            const elem_type = try p.expectTypeExpr();
-            if (sentinel == null and mods.addrspace_node == .none) {
-                return try p.addNode(.{
-                    .tag = .ptr_type_aligned,
-                    .main_token = l_bracket,
-                    .data = .{ .opt_node_and_node = .{
-                        mods.align_node,
-                        elem_type,
-                    } },
-                });
-            } else if (mods.align_node == .none and mods.addrspace_node == .none) {
-                return try p.addNode(.{
-                    .tag = .ptr_type_sentinel,
-                    .main_token = l_bracket,
-                    .data = .{ .opt_node_and_node = .{
-                        .fromOptional(sentinel),
-                        elem_type,
-                    } },
-                });
-            } else {
-                return try p.addNode(.{
-                    .tag = .ptr_type,
-                    .main_token = l_bracket,
-                    .data = .{ .extra_and_node = .{
-                        try p.addExtra(Node.PtrType{
-                            .sentinel = .fromOptional(sentinel),
-                            .align_node = mods.align_node,
-                            .addrspace_node = mods.addrspace_node,
-                        }),
-                        elem_type,
-                    } },
-                });
-            }
-        },
-        else => {
-            const lbracket = p.nextToken();
-            const len_expr = try p.parseExpr();
-            const sentinel: ?Node.Index = if (p.eatToken(.colon)) |_|
-                try p.expectExpr()
-            else
-                null;
-            const r_bracket = try p.expectToken(.r_bracket);
-            if (len_expr == null) {
+                _ = try p.expectToken(.r_bracket);
                 const mods = try p.parsePtrModifiers(.byte_align);
-                const maybe_elem_type = try p.parseTypeExpr();
-
-                if (allow_array_item and
-                    mods.align_node == .none and
-                    mods.addrspace_node == .none and
-                    mods.bit_range_start == .none and
-                    maybe_elem_type == null)
-                {
-                    return try p.addNode(.{
-                        .tag = .switch_array,
-                        .main_token = lbracket,
-                        .data = .{ .node_and_token = .{ len_expr.?, r_bracket } },
-                    });
-                }
-
-                const elem_type = maybe_elem_type orelse return p.fail(.expected_type_expr);
+                const elem_type = try p.expectTypeExpr();
                 if (sentinel == null and mods.addrspace_node == .none) {
                     return try p.addNode(.{
                         .tag = .ptr_type_aligned,
-                        .main_token = lbracket,
+                        .main_token = l_bracket,
                         .data = .{ .opt_node_and_node = .{
                             mods.align_node,
                             elem_type,
@@ -2076,7 +2011,7 @@ fn parseArrayTypeOrItem(p: *Parse, allow_array_item: bool) Error!?Node.Index {
                 } else if (mods.align_node == .none and mods.addrspace_node == .none) {
                     return try p.addNode(.{
                         .tag = .ptr_type_sentinel,
-                        .main_token = lbracket,
+                        .main_token = l_bracket,
                         .data = .{ .opt_node_and_node = .{
                             .fromOptional(sentinel),
                             elem_type,
@@ -2085,7 +2020,7 @@ fn parseArrayTypeOrItem(p: *Parse, allow_array_item: bool) Error!?Node.Index {
                 } else {
                     return try p.addNode(.{
                         .tag = .ptr_type,
-                        .main_token = lbracket,
+                        .main_token = l_bracket,
                         .data = .{ .extra_and_node = .{
                             try p.addExtra(Node.PtrType{
                                 .sentinel = .fromOptional(sentinel),
@@ -2096,51 +2031,97 @@ fn parseArrayTypeOrItem(p: *Parse, allow_array_item: bool) Error!?Node.Index {
                         } },
                     });
                 }
-            } else {
-                switch (p.tokenTag(p.tok_i)) {
-                    .keyword_align,
-                    .keyword_const,
-                    .keyword_volatile,
-                    .keyword_allowzero,
-                    .keyword_addrspace,
-                    => return p.fail(.ptr_mod_on_array_child_type),
-                    else => {},
-                }
-
-                const maybe_elem_type = try p.parseTypeExpr();
-                if (allow_array_item and maybe_elem_type == null) {
-                    return try p.addNode(.{
-                        .tag = .switch_array,
-                        .main_token = lbracket,
-                        .data = .{ .node_and_token = .{ len_expr.?, r_bracket } },
-                    });
-                }
-
-                const elem_type = maybe_elem_type orelse return p.fail(.expected_type_expr);
-                if (sentinel == null) {
-                    return try p.addNode(.{
-                        .tag = .array_type,
-                        .main_token = lbracket,
-                        .data = .{ .node_and_node = .{
-                            len_expr.?,
-                            elem_type,
-                        } },
-                    });
+            },
+            else => {
+                const lbracket = p.nextToken();
+                const len_expr = try p.parseExpr();
+                const sentinel: ?Node.Index = if (p.eatToken(.colon)) |_|
+                    try p.expectExpr()
+                else
+                    null;
+                const r_bracket = try p.expectToken(.r_bracket);
+                if (len_expr == null) {
+                    const mods = try p.parsePtrModifiers(.byte_align);
+                    const elem_type = try p.expectTypeExpr();
+                    if (sentinel == null and mods.addrspace_node == .none) {
+                        return try p.addNode(.{
+                            .tag = .ptr_type_aligned,
+                            .main_token = lbracket,
+                            .data = .{ .opt_node_and_node = .{
+                                mods.align_node,
+                                elem_type,
+                            } },
+                        });
+                    } else if (mods.align_node == .none and mods.addrspace_node == .none) {
+                        return try p.addNode(.{
+                            .tag = .ptr_type_sentinel,
+                            .main_token = lbracket,
+                            .data = .{ .opt_node_and_node = .{
+                                .fromOptional(sentinel),
+                                elem_type,
+                            } },
+                        });
+                    } else {
+                        return try p.addNode(.{
+                            .tag = .ptr_type,
+                            .main_token = lbracket,
+                            .data = .{ .extra_and_node = .{
+                                try p.addExtra(Node.PtrType{
+                                    .sentinel = .fromOptional(sentinel),
+                                    .align_node = mods.align_node,
+                                    .addrspace_node = mods.addrspace_node,
+                                }),
+                                elem_type,
+                            } },
+                        });
+                    }
                 } else {
-                    return try p.addNode(.{
-                        .tag = .array_type_sentinel,
-                        .main_token = lbracket,
-                        .data = .{ .node_and_extra = .{
-                            len_expr.?,
-                            try p.addExtra(Node.ArrayTypeSentinel{
-                                .sentinel = sentinel.?,
-                                .elem_type = elem_type,
-                            }),
-                        } },
-                    });
+                    switch (p.tokenTag(p.tok_i)) {
+                        .keyword_align,
+                        .keyword_const,
+                        .keyword_volatile,
+                        .keyword_allowzero,
+                        .keyword_addrspace,
+                        => return p.fail(.ptr_mod_on_array_child_type),
+                        else => {},
+                    }
+
+                    const maybe_elem_type = try p.parseTypeExpr();
+                    if (maybe_elem_type == null and sentinel == null) {
+                        return try p.addNode(.{
+                            .tag = .switch_array,
+                            .main_token = lbracket,
+                            .data = .{ .node_and_token = .{ len_expr.?, r_bracket } },
+                        });
+                    }
+
+                    const elem_type = maybe_elem_type orelse return p.fail(.expected_type_expr);
+                    if (sentinel == null) {
+                        return try p.addNode(.{
+                            .tag = .array_type,
+                            .main_token = lbracket,
+                            .data = .{ .node_and_node = .{
+                                len_expr.?,
+                                elem_type,
+                            } },
+                        });
+                    } else {
+                        return try p.addNode(.{
+                            .tag = .array_type_sentinel,
+                            .main_token = lbracket,
+                            .data = .{ .node_and_extra = .{
+                                len_expr.?,
+                                try p.addExtra(Node.ArrayTypeSentinel{
+                                    .sentinel = sentinel.?,
+                                    .elem_type = elem_type,
+                                }),
+                            } },
+                        });
+                    }
                 }
-            }
+            },
         },
+        else => return p.parseErrorUnionExpr(),
     }
 }
 
@@ -3101,10 +3082,7 @@ fn parseSwitchProng(p: *Parse) !?Node.Index {
 }
 
 fn parseSwitchItem(p: *Parse) !?Node.Index {
-    const expr = (if (p.tokenTag(p.tok_i) == .l_bracket)
-        try p.parseArrayTypeOrItem(true)
-    else
-        try p.parseExpr()) orelse return null;
+    const expr = try p.parseExpr() orelse return null;
 
     if (p.eatToken(.ellipsis3)) |token| {
         return try p.addNode(.{
