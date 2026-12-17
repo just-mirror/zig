@@ -3681,10 +3681,10 @@ pub const Inst = struct {
         sub_eq,
     };
 
-    pub const SwitchArrayTy = enum(u16) {
-        normal,
-        ref,
-        error_union,
+    pub const SwitchArrayTy = bitpack struct(u16) {
+        ref: bool,
+        error_union: bool,
+        _: u14 = 0,
     };
 
     /// Trailing:

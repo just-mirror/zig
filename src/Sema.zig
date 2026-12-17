@@ -1421,7 +1421,7 @@ fn analyzeBodyInner(
                     .work_group_id      => try sema.zirWorkItem(          block, extended, extended.opcode),
                     .in_comptime        => try sema.zirInComptime(        block),
                     .closure_get        => try sema.zirClosureGet(        block, extended),
-                    .switch_array_ty    => try sema.zirSwitchArrayTy(     extended),
+                    .switch_array_ty    => try sema.zirSwitchArrayTy(     block, extended, inst),
 
                     .reify_slice_arg_ty        => try sema.zirReifySliceArgTy(      block, extended),
                     .reify_enum_value_slice_ty => try sema.zirReifyEnumValueSliceTy(block, extended),
@@ -9932,24 +9932,33 @@ fn zirSliceSentinelTy(sema: *Sema, block: *Block, inst: Zir.Inst.Index) CompileE
     return Air.internedToRef(sentinel_ty.toIntern());
 }
 
-fn zirSwitchArrayTy(sema: *Sema, extended: Zir.Inst.Extended.InstData) CompileError!Air.Inst.Ref {
+fn zirSwitchArrayTy(
+    sema: *Sema,
+    block: *Block,
+    extended: Zir.Inst.Extended.InstData,
+    inst: Zir.Inst.Index,
+) CompileError!Air.Inst.Ref {
     const pt = sema.pt;
     const zcu = pt.zcu;
     const ip = &zcu.intern_pool;
     const extra = sema.code.extraData(Zir.Inst.UnNode, extended.operand).data;
     const kind: Zir.Inst.SwitchArrayTy = @fromBackingInt(extended.small);
 
+    const zir_switch = sema.code.getSwitchBlock(@fromBackingInt(@backingInt(inst) + 2));
+    const operand_src = block.src(.{ .node_offset_switch_operand = zir_switch.switch_src_node_offset });
+
     // Errors checked in `validateSwitchBlock`.
     const item = sema.resolveInst(extra.operand);
     const item_ty: Type = item_ty: {
         const item_ty = sema.typeOf(item);
-        if (kind == .error_union) {
-            if (item_ty.zigTypeTag(zcu) == .error_union) {
-                break :item_ty item_ty.errorUnionSet(zcu);
-            }
-            break :item_ty item_ty;
+        const actually_ref = kind.ref and item_ty.isSinglePointer(zcu);
+        const dereffed_ty = if (actually_ref) item_ty.childType(zcu) else item_ty;
+        if (actually_ref) try sema.ensureLayoutResolved(dereffed_ty, operand_src, .ptr_access);
+
+        if (kind.error_union and dereffed_ty.zigTypeTag(zcu) == .error_union) {
+            // Coercion to actual error set done in `validateSwitchBlock`.
+            break :item_ty .anyerror;
         }
-        const dereffed_ty = if (kind == .ref and item_ty.isSinglePointer(zcu)) item_ty.childType(zcu) else item_ty;
 
         switch (dereffed_ty.zigTypeTag(zcu)) {
             .@"union" => {

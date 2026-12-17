@@ -725,7 +725,8 @@ const Writer = struct {
             .switch_array_ty => {
                 const kind: Zir.Inst.SwitchArrayTy = @fromBackingInt(extended.small);
                 const inst_data = self.code.extraData(Zir.Inst.UnNode, extended.operand).data;
-                if (kind != .normal) try stream.print("{t} ", .{kind});
+                if (kind.ref) try stream.writeAll("ref ");
+                if (kind.error_union) try stream.writeAll("error_union ");
                 try self.writeInstRef(stream, inst_data.operand);
                 try stream.writeAll(")) ");
                 try self.writeSrcNode(stream, inst_data.node);
