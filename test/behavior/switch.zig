@@ -1926,14 +1926,21 @@ test "switch array items OPV" {
 
     const S = struct {
         fn doTheTest() !void {
-            try expect(check(.a, false) == 2);
+            try expect(check1(.a, false) == 2);
+            try expect(check2(.a, false) == 2);
         }
 
         const E = enum { a };
-        fn check(x: E, again: bool) u8 {
+        fn check1(x: E, again: bool) u8 {
             return loop: switch (x) {
                 [&.{}] => 1,
                 .a => if (again) continue :loop .a else 2,
+            };
+        }
+        fn check2(x: E, again: bool) u8 {
+            return loop: switch (x) {
+                [&.{}], .a => if (again) continue :loop .a else 2,
+                [&.{}], [&.{}] => 1,
             };
         }
     };

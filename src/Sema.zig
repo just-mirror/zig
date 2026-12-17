@@ -10375,26 +10375,23 @@ fn analyzeSwitchBlock(
                 const prong_info = case.prong_info;
                 const prong_body = sema.code.bodySlice(extra_index, prong_info.body_len);
                 extra_index += prong_body.len;
+
+                var item_count: u32 = 0;
                 for (case.item_infos) |item_info| {
                     if (item_info.bodyLen()) |body_len| extra_index += body_len;
+                    item_count += if (validated_switch.actual_item_counts.len != 0) validated_switch.actual_item_counts[parsed_item_index] else 1;
+                    parsed_item_index += 1;
                 }
                 skip_case: {
-                    const item_count = if (validated_switch.actual_item_counts.len != 0) validated_switch.actual_item_counts[parsed_item_index] else 1;
-                    parsed_item_index += 1;
-
-                    // If this is an array case that evaluated to an empty slice
-                    // then it can't be the prong we're looking for.
-                    if (item_count == 0) continue;
-
-                    if (!err_set) break :skip_case;
                     // This case might consist of errors which are not in the set
-                    // we're switching on. If so we have to skip it!
+                    // we're switching on or it could be an array item that
+                    // evaluated to no items. If so we have to skip it!
 
                     const item_refs = case_vals[case_val_idx..][0..item_count];
                     case_val_idx += item_refs.len;
                     assert(case.range_infos.len == 0);
                     for (item_refs) |item_ref| {
-                        if (sema.wantSwitchProngBodyAnalysis(item_ref, operand_ty, false, true, prong_info.is_comptime_unreach)) {
+                        if (sema.wantSwitchProngBodyAnalysis(item_ref, operand_ty, tagged_union_originally, err_set, prong_info.is_comptime_unreach)) {
                             break :skip_case;
                         }
                     }
