@@ -291,9 +291,8 @@ SwitchProng <- KEYWORD_inline? SwitchCase EQUALRARROW PtrIndexPayload? SingleAss
 SwitchCase
     <- SwitchItem (COMMA SwitchItem)* COMMA?
      / KEYWORD_else
-     / LBRACKET !ASTERISK !COLON !RBRACKET Expr RBRACKET !PtrMods !PrefixTypeOpPrefix !ErrorUnionExpr
 
-SwitchItem <- Expr (DOT3 Expr)?
+SwitchItem <- DOT2 LBRACKET Expr RBRACKET / !DOT2 Expr (DOT3 Expr)?
 
 # For specific
 ForArgumentsList <- ForItem (COMMA ForItem)* COMMA?

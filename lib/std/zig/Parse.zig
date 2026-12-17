@@ -2039,7 +2039,7 @@ fn parseTypeExpr(p: *Parse) Error!?Node.Index {
                     try p.expectExpr()
                 else
                     null;
-                const r_bracket = try p.expectToken(.r_bracket);
+                _ = try p.expectToken(.r_bracket);
                 if (len_expr == null) {
                     const mods = try p.parsePtrModifiers(.byte_align);
                     const elem_type = try p.expectTypeExpr();
@@ -2086,16 +2086,7 @@ fn parseTypeExpr(p: *Parse) Error!?Node.Index {
                         else => {},
                     }
 
-                    const maybe_elem_type = try p.parseTypeExpr();
-                    if (maybe_elem_type == null and sentinel == null) {
-                        return try p.addNode(.{
-                            .tag = .switch_array,
-                            .main_token = lbracket,
-                            .data = .{ .node_and_token = .{ len_expr.?, r_bracket } },
-                        });
-                    }
-
-                    const elem_type = maybe_elem_type orelse return p.fail(.expected_type_expr);
+                    const elem_type = try p.expectTypeExpr();
                     if (sentinel == null) {
                         return try p.addNode(.{
                             .tag = .array_type,
@@ -3082,6 +3073,16 @@ fn parseSwitchProng(p: *Parse) !?Node.Index {
 }
 
 fn parseSwitchItem(p: *Parse) !?Node.Index {
+    if (p.eatToken(.ellipsis2)) |token| {
+        _ = try p.expectToken(.l_bracket);
+        const expr = try p.expectExpr();
+        const r_bracket = try p.expectToken(.r_bracket);
+        return try p.addNode(.{
+            .tag = .switch_array,
+            .main_token = token,
+            .data = .{ .node_and_token = .{ expr, r_bracket } },
+        });
+    }
     const expr = try p.parseExpr() orelse return null;
 
     if (p.eatToken(.ellipsis3)) |token| {

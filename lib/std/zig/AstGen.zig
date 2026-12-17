@@ -661,6 +661,7 @@ fn expr(gz: *GenZir, scope: *Scope, ri: ResultInfo, node: Ast.Node.Index) InnerE
         .switch_case_one => unreachable, // Handled in `switchExpr`.
         .switch_case_inline_one => unreachable, // Handled in `switchExpr`.
         .switch_range => unreachable, // Handled in `switchExpr`.
+        .switch_array => unreachable, // Handled in `switchExpr`.
 
         .asm_output => unreachable, // Handled in `asmExpr`.
         .asm_input => unreachable, // Handled in `asmExpr`.
@@ -1115,7 +1116,6 @@ fn expr(gz: *GenZir, scope: *Scope, ri: ResultInfo, node: Ast.Node.Index) InnerE
         .array_access => return arrayAccess(gz, scope, ri, node),
         .@"comptime" => return comptimeExprAst(gz, scope, ri, node),
         .@"switch", .switch_comma => return switchExpr(gz, scope, ri.br(), node, tree.fullSwitch(node).?, .none),
-        .switch_array => return astgen.failNode(node, "array type missing element type", .{}),
 
         .@"nosuspend" => return nosuspendExpr(gz, scope, ri, node),
         .@"suspend" => return suspendExpr(gz, scope, node),
@@ -7634,10 +7634,6 @@ fn switchExpr(
                     } else {
                         scratch_scope.instructions_top = parent_gz.instructions.items.len;
                         defer scratch_scope.unstack();
-
-                        if (tag == .switch_array and is_range) {
-                            return astgen.failNode(item, "switch array item only allowed in non-range cases", .{});
-                        }
 
                         const item_result = if (tag == .switch_array)
                             try expr(&scratch_scope, scope, array_item_ri, tree.nodeData(item).node_and_token[0])

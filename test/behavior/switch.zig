@@ -1832,8 +1832,8 @@ test "switch array items" {
         fn test1(arg: u32) u32 {
             return switch (arg) {
                 0, 1 => 1,
-                [&.{ 97, 98, 99 }] => 42,
-                [&.{}] => 999,
+                ..[&.{ 97, 98, 99 }] => 42,
+                ..[&.{}] => 999,
                 2, 3...5 => 2,
                 else => 3,
             };
@@ -1841,8 +1841,8 @@ test "switch array items" {
 
         fn test2(arg: u32) u32 {
             return switch (arg) {
-                [&.{ 97, 98, 99 }] => 42,
-                [&.{}] => 999,
+                ..[&.{ 97, 98, 99 }] => 42,
+                ..[&.{}] => 999,
                 6 => |*ref| ref.*,
                 else => 3,
             };
@@ -1884,13 +1884,13 @@ test "switch array items union operand" {
         }
         fn check(u: @This()) !void {
             switch (u) {
-                [foo_tags] => |foo| {
+                ..[foo_tags] => |foo| {
                     try expect(foo.x == 1);
                 },
-                [bar_tags] => |bar| {
+                ..[bar_tags] => |bar| {
                     try expect(bar.x == 2);
                 },
-                [void_tags] => {},
+                ..[void_tags] => {},
             }
         }
     };
@@ -1904,14 +1904,14 @@ test "switch array items error set operand" {
     const S = struct {
         fn check(arg: error{ A, B, C }) !void {
             return switch (arg) {
-                [&.{error.Invalid1}] => comptime unreachable,
+                ..[&.{error.Invalid1}] => comptime unreachable,
                 error.Invalid2 => comptime unreachable,
                 else => try expect(arg == error.A),
             };
         }
         fn checkComptime(arg: error{ A, B, C }) !void {
             return switch (arg) {
-                [&.{ error.B, error.Invalid1 }] => comptime unreachable,
+                ..[&.{ error.B, error.Invalid1 }] => comptime unreachable,
                 error.C, error.Invalid2 => comptime unreachable,
                 else => try expect(arg == error.A),
             };
@@ -1933,14 +1933,14 @@ test "switch array items OPV" {
         const E = enum { a };
         fn check1(x: E, again: bool) u8 {
             return loop: switch (x) {
-                [&.{}] => 1,
+                ..[&.{}] => 1,
                 .a => if (again) continue :loop .a else 2,
             };
         }
         fn check2(x: E, again: bool) u8 {
             return loop: switch (x) {
-                [&.{}], .a => if (again) continue :loop .a else 2,
-                [&.{}], [&.{}] => 1,
+                ..[&.{}], .a => if (again) continue :loop .a else 2,
+                ..[&.{}], ..[&.{}] => 1,
             };
         }
     };
@@ -1962,7 +1962,7 @@ test "switch array items error union" {
         const items: []const E = &.{ error.A, error.B };
         fn check(x: E!u8) u8 {
             return x catch |err| switch (err) {
-                [&.{ error.A, error.B }] => 1,
+                ..[&.{ error.A, error.B }] => 1,
                 else => 2,
             };
         }

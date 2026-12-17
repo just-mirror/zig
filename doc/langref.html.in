@@ -2811,7 +2811,7 @@ and or{#endsyntax#}</pre>
 
     {#header_open|Array items#}
     <p>
-    Switch prongs can have array items with the syntax {#syntax#}[expr]{#endsyntax#},
+    Switch prongs can have array items with the syntax {#syntax#}..[expr]{#endsyntax#},
     where {#syntax#}expr{#endsyntax#} evalutates to a comptime-known slice of cases.
     </p>
     {#code|test_switch_array_item.zig#}

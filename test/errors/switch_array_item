@@ -6,7 +6,7 @@
 #write test.zig {
 export fn entry(arg: u32) u32 {
     return switch (arg) {
-        [5] => 1,
+        ..[5] => 1,
         else => 2,
     };
 }
@@ -19,7 +19,7 @@ test.zig:3:9: error: expected type '[]const u32', found 'comptime_int'
 #write test.zig {
 export fn entry(arg: u32) u32 {
     return switch (arg) {
-        [5] => |*a| a.*,
+        ..[5] => |*a| a.*,
         else => 2,
     };
 }
@@ -34,7 +34,7 @@ export fn entry() u32 {
     const E = enum { a, b };
     var arg: union(E) { a: u32, b: i32 } = undefined;
     return switch (arg) {
-        [5] => |*a| a.*,
+        ..[5] => |*a| a.*,
         else => 2,
     };
 }
@@ -48,7 +48,7 @@ test.zig:5:9: error: expected type '[]const test.entry.E', found 'comptime_int'
 pub export fn entry() u32 {
     const E = error {A, B, C};
     return switch (E.A) {
-        [&.{ error.B, error.Invalid1 }] => comptime unreachable,
+        ..[&.{ error.B, error.Invalid1 }] => comptime unreachable,
         else => 2,
     };
 }
@@ -60,7 +60,7 @@ pub export fn entry() u32 {
 pub export fn entry() u32 {
     const E = error {A, B, C};
     return switch (E.A) {
-        [&.{ error.B, error.Invalid1 }] => 3,
+        ..[&.{ error.B, error.Invalid1 }] => 3,
         else => 2,
     };
 }
@@ -75,7 +75,7 @@ test.zig:4:9: note: 'error.Invalid1' not a member of destination error set
 const E = error{ A, B };
 fn f(x: E!u8) u8 {
     return x catch |err| switch (err) {
-        [&.{ error.Other }] => comptime unreachable,
+        ..[&.{ error.Other }] => comptime unreachable,
         else => 2,
     };
 }
@@ -85,17 +85,9 @@ export fn entry() u8 { return f(error.B); }
 #check errors ""
 
 #write test.zig {
-const a: [5] = 1;
-#}
-#update
-#check errors {
-test.zig:1:10: error: array type missing element type
-#}
-
-#write test.zig {
 export fn f(x: u8) u8 {
     return switch (x) {
-        [&.{ 1, undefined }] => 1,
+        ..[&.{ 1, undefined }] => 1,
         else => 0,
     };
 }
@@ -109,15 +101,15 @@ test.zig:3:9: error: use of undefined value here causes illegal behavior
 const U = union(enum) { a: u8, b: bool, c: u32 };
 fn f(x: U) void {
     switch (x) {
-        [&.{ .a, .b }], .c => |v| _ = v,
+        ..[&.{ .a, .b }], .c => |v| _ = v,
     }
 }
 export fn entry() void { f(.{ .a = 1 }); }
 #}
 #update
 #check errors {
-test.zig:4:32: error: capture group with incompatible types
-test.zig:4:32: note: incompatible types: 'u8' and 'bool'
+test.zig:4:34: error: capture group with incompatible types
+test.zig:4:34: note: incompatible types: 'u8' and 'bool'
 test.zig:4:9: note: type 'u8' here
 test.zig:4:9: note: type 'bool' here
 #}
@@ -126,18 +118,18 @@ test.zig:4:9: note: type 'bool' here
 const U = union(enum) { a: u8, b: u16 };
 fn f(x: U) void {
     switch (x) {
-        [&.{ .a, .b }] => |*v| _ = v,
+        ..[&.{ .a, .b }] => |*v| _ = v,
     }
 }
 export fn entry(x: u8) void { f(.{ .a = x }); }
 #}
 #update
 #check errors {
-test.zig:4:28: error: capture group with incompatible types
-test.zig:4:28: note: incompatible types: '*const u8' and '*const u16'
+test.zig:4:30: error: capture group with incompatible types
+test.zig:4:30: note: incompatible types: '*const u8' and '*const u16'
 test.zig:4:9: note: type '*const u8' here
 test.zig:4:9: note: type '*const u16' here
-test.zig:4:28: note: this coercion is only possible when capturing by value
+test.zig:4:30: note: this coercion is only possible when capturing by value
 #}
 
 #write test.zig {
@@ -145,25 +137,25 @@ const U = union(enum) { a: u8, b: u16, c: u16 };
 fn f(x: U) void {
     switch (x) {
         .c => 0,
-        [&.{ .a, .b }] => |*v| _ = v,
+        ..[&.{ .a, .b }] => |*v| _ = v,
     }
 }
 export fn entry(x: u8) void { f(.{ .a = x }); }
 #}
 #update
 #check errors {
-test.zig:5:28: error: capture group with incompatible types
-test.zig:5:28: note: incompatible types: '*const u8' and '*const u16'
+test.zig:5:30: error: capture group with incompatible types
+test.zig:5:30: note: incompatible types: '*const u8' and '*const u16'
 test.zig:5:9: note: type '*const u8' here
 test.zig:5:9: note: type '*const u16' here
-test.zig:5:28: note: this coercion is only possible when capturing by value
+test.zig:5:30: note: this coercion is only possible when capturing by value
 #}
 
 #write test.zig {
 const U = union(enum) { a: u8, b: u16, c: u16 };
 fn f(x: U) u16 {
     return switch (x) {
-        [&.{ .a, .b }] => |v| v,
+        ..[&.{ .a, .b }] => |v| v,
         .c => 0,
     };
 }
@@ -178,7 +170,7 @@ export fn entry(x: u8) u16 {
 const U = union(enum) { a: u8, b: u8, c: u8 };
 export fn f(x: *U) void {
     switch (x.*) {
-       [&.{ .a, .b }] => |*v| v.* = 42,
+       ..[&.{ .a, .b }] => |*v| v.* = 42,
         else => {},
     }
 }
@@ -191,7 +183,7 @@ const E = error{ A, B, C };
 const items: []const E = &.{ error.A, error.B };
 fn f(x: E!u8) u8 {
     return if (x) |*v| v.* else |err| switch (err) {
-        [items] => 1,
+        ..[items] => 1,
         else => 2,
     };
 }
@@ -203,7 +195,7 @@ export fn entry() u8 { return f(error.B); }
 #write test.zig {
 export fn f(x: u8) u8 {
     return switch (x) {
-        [&.{ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 }] => 1,
+        ..[&.{ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 }] => 1,
         else => 0,
     };
 }
@@ -215,7 +207,7 @@ export fn f(x: u8) u8 {
 const E = enum(u8) { t0, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12 };
 export fn f(x: E) u8 {
     return switch (x) {
-        inline [&.{ .t0, .t1, .t2, .t3, .t4, .t5, .t6, .t7, .t8, .t9, .t10, .t11 }] => 1,
+        inline ..[&.{ .t0, .t1, .t2, .t3, .t4, .t5, .t6, .t7, .t8, .t9, .t10, .t11 }] => 1,
         else => 0,
     };
 }
@@ -232,7 +224,7 @@ const items = blk: {
 };
 export fn f(x: u16) u16 {
     return switch (x) {
-        inline [&items] => |v| v,
+        inline ..[&items] => |v| v,
         else => 0,
     };
 }
@@ -254,7 +246,7 @@ const items = blk: {
 export fn f(x: u16) u16 {
     return switch (x) {
         1231 => 1,
-        inline [&items] => |v| v,
+        inline ..[&items] => |v| v,
         else => 0,
     };
 }

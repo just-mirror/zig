@@ -13,7 +13,7 @@ pub const Token = enum {
 
 pub fn tokenIsSymbol(token: Token) bool {
     return switch (token) {
-        [Token.symbols] => true,
+        ..[Token.symbols] => true,
         // Equivalent to:
         // .plus, .minus, .slash, .asterisk => true,
         .number => false,
