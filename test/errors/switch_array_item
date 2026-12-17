@@ -123,6 +123,70 @@ test.zig:4:9: note: type 'bool' here
 #}
 
 #write test.zig {
+const U = union(enum) { a: u8, b: u16 };
+fn f(x: U) void {
+    switch (x) {
+        [&.{ .a, .b }] => |*v| _ = v,
+    }
+}
+export fn entry(x: u8) void { f(.{ .a = x }); }
+#}
+#update
+#check errors {
+test.zig:4:28: error: capture group with incompatible types
+test.zig:4:28: note: incompatible types: '*const u8' and '*const u16'
+test.zig:4:9: note: type '*const u8' here
+test.zig:4:9: note: type '*const u16' here
+test.zig:4:28: note: this coercion is only possible when capturing by value
+#}
+
+#write test.zig {
+const U = union(enum) { a: u8, b: u16, c: u16 };
+fn f(x: U) void {
+    switch (x) {
+        .c => 0,
+        [&.{ .a, .b }] => |*v| _ = v,
+    }
+}
+export fn entry(x: u8) void { f(.{ .a = x }); }
+#}
+#update
+#check errors {
+test.zig:5:28: error: capture group with incompatible types
+test.zig:5:28: note: incompatible types: '*const u8' and '*const u16'
+test.zig:5:9: note: type '*const u8' here
+test.zig:5:9: note: type '*const u16' here
+test.zig:5:28: note: this coercion is only possible when capturing by value
+#}
+
+#write test.zig {
+const U = union(enum) { a: u8, b: u16, c: u16 };
+fn f(x: U) u16 {
+    return switch (x) {
+        [&.{ .a, .b }] => |v| v,
+        .c => 0,
+    };
+}
+export fn entry(x: u8) u16 {
+    return f(.{ .a = x });
+}
+#}
+#update
+#check errors ""
+
+#write test.zig {
+const U = union(enum) { a: u8, b: u8, c: u8 };
+export fn f(x: *U) void {
+    switch (x.*) {
+       [&.{ .a, .b }] => |*v| v.* = 42,
+        else => {},
+    }
+}
+#}
+#update
+#check errors ""
+
+#write test.zig {
 const E = error{ A, B, C };
 const items: []const E = &.{ error.A, error.B };
 fn f(x: E!u8) u8 {
@@ -158,3 +222,46 @@ export fn f(x: E) u8 {
 #}
 #update
 #check errors ""
+
+#write test.zig {
+const items = blk: {
+    @setEvalBranchQuota(5000);
+    var v: [1002]u16 = undefined;
+    for (&v, 0..) |*p, i| p.* = i;
+    break :blk v;
+};
+export fn f(x: u16) u16 {
+    return switch (x) {
+        inline [&items] => |v| v,
+        else => 0,
+    };
+}
+
+#}
+#update
+#check errors {
+test.zig:9:16: error: evaluation exceeded 1000 backwards branches
+test.zig:9:16: note: use @setEvalBranchQuota() to raise the branch limit from 1000
+#}
+
+#write test.zig {
+const items = blk: {
+    @setEvalBranchQuota(5000);
+    var v: [1002]u16 = undefined;
+    for (&v, 0..) |*p, i| p.* = i;
+    break :blk v;
+};
+export fn f(x: u16) u16 {
+    return switch (x) {
+        1231 => 1,
+        inline [&items] => |v| v,
+        else => 0,
+    };
+}
+
+#}
+#update
+#check errors {
+test.zig:10:16: error: evaluation exceeded 1000 backwards branches
+test.zig:10:16: note: use @setEvalBranchQuota() to raise the branch limit from 1000
+#}
