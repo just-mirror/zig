@@ -10689,6 +10689,7 @@ fn finishSwitchBr(
         const prong_body = sema.code.bodySlice(extra_index, prong_info.body_len);
         extra_index += prong_body.len;
 
+        const parsed_item_start = parsed_item_index;
         var item_count: u32 = 0;
         for (case.item_infos) |item_info| {
             if (item_info.bodyLen()) |body_len| extra_index += body_len;
@@ -10731,7 +10732,7 @@ fn finishSwitchBr(
                     const bb_src = block.src(.{ .switch_case_item = .{
                         .switch_node_offset = src_node_offset,
                         .case_idx = case.index,
-                        .item_idx = .{ .kind = .single, .value = @intCast(item_i) },
+                        .item_idx = .{ .kind = .single, .value = validated_switch.parsedItemIndex(parsed_item_start, item_i) },
                     } });
                     try sema.emitBackwardBranch(block, bb_src);
                 }
@@ -10755,6 +10756,7 @@ fn finishSwitchBr(
                         switch_inst,
                         zir_switch,
                         validated_switch,
+                        parsed_item_start,
                     );
                     _ = try case_block.addNoOp(.unreach);
                     break :hint .cold; // unreachable branches are cold
@@ -10828,6 +10830,7 @@ fn finishSwitchBr(
                         switch_inst,
                         zir_switch,
                         validated_switch,
+                        undefined, // only `item` cases
                     );
                     try branch_hints.append(gpa, prong_hint);
 
@@ -10882,6 +10885,7 @@ fn finishSwitchBr(
                 switch_inst,
                 zir_switch,
                 validated_switch,
+                parsed_item_start,
             );
             _ = try case_block.addNoOp(.unreach);
             break :hint .cold; // unreachable branches are cold
@@ -10970,6 +10974,7 @@ fn finishSwitchBr(
                         switch_inst,
                         zir_switch,
                         validated_switch,
+                        undefined, // only `item` cases
                     );
                     _ = try case_block.addNoOp(.unreach);
                     break :hint .cold; // unreachable branches are cold
@@ -11031,6 +11036,7 @@ fn finishSwitchBr(
                     switch_inst,
                     zir_switch,
                     validated_switch,
+                    undefined, // only `item` cases
                 );
                 _ = try case_block.addNoOp(.unreach);
                 break :hint .cold; // unreachable branches are cold
@@ -11117,6 +11123,7 @@ fn finishSwitchBr(
                     switch_inst,
                     zir_switch,
                     validated_switch,
+                    undefined, // only `item` cases
                 );
             }
             // We still need a terminator in this block, but we have proven
@@ -11170,6 +11177,19 @@ const ValidatedSwitchBlock = struct {
     /// the Zir implies. If non-empty this list contains many actual items
     /// are in every parsed item.
     actual_item_counts: []const u32,
+
+    fn parsedItemIndex(validated_switch: *const ValidatedSwitchBlock, parsed_item_start: usize, actual_prong_item_index: usize) u31 {
+        if (validated_switch.actual_item_counts.len == 0) return @intCast(actual_prong_item_index);
+
+        var parsed_prong_item_index: u31 = 0;
+        var this_prong_count: usize = 0;
+        for (validated_switch.actual_item_counts[parsed_item_start..]) |count| {
+            if (actual_prong_item_index > this_prong_count) break;
+            this_prong_count += count;
+            parsed_prong_item_index += 1;
+        }
+        return parsed_prong_item_index;
+    }
 
     const Seen = struct {
         enum_fields: []?LazySrcLoc,
@@ -11866,6 +11886,8 @@ fn resolveSwitchBlock(
         const prong_info = case.prong_info;
         const prong_body = sema.code.bodySlice(extra_index, prong_info.body_len);
         extra_index += prong_body.len;
+
+        const parsed_item_start = parsed_item_index;
         var item_count: u32 = 0;
         for (case.item_infos) |item_info| {
             if (item_info.bodyLen()) |body_len| extra_index += body_len;
@@ -11927,6 +11949,7 @@ fn resolveSwitchBlock(
                     switch_inst,
                     zir_switch,
                     validated_switch,
+                    parsed_item_start,
                 );
             }
         }
@@ -11958,6 +11981,7 @@ fn resolveSwitchBlock(
                     switch_inst,
                     zir_switch,
                     validated_switch,
+                    undefined, // only `item` cases
                 );
             }
         }
@@ -11994,6 +12018,7 @@ fn resolveSwitchBlock(
             switch_inst,
             zir_switch,
             validated_switch,
+            undefined, // only `item` cases
         );
     }
 
@@ -12035,6 +12060,7 @@ fn resolveSwitchBlock(
         switch_inst,
         zir_switch,
         validated_switch,
+        undefined, // only `item` cases
     );
 }
 
@@ -12138,6 +12164,7 @@ fn resolveSwitchProng(
     switch_inst: Zir.Inst.Index,
     zir_switch: *const Zir.UnwrappedSwitchBlock,
     validated_switch: *const ValidatedSwitchBlock,
+    parsed_item_start: usize,
 ) CompileError!Air.Inst.Ref {
     const src_node_offset = zir_switch.switch_src_node_offset;
     const src = block.nodeOffset(src_node_offset);
@@ -12159,6 +12186,7 @@ fn resolveSwitchProng(
         prong_items,
         else_err_ty,
         validated_switch,
+        parsed_item_start,
     );
 
     const payload_inst = if (capture != .none) inst: {
@@ -12221,6 +12249,7 @@ fn analyzeSwitchProng(
     switch_inst: Zir.Inst.Index,
     zir_switch: *const Zir.UnwrappedSwitchBlock,
     validated_switch: *const ValidatedSwitchBlock,
+    parsed_item_start: usize,
 ) CompileError!std.lang.BranchHint {
     const pt = sema.pt;
     const zcu = pt.zcu;
@@ -12249,6 +12278,7 @@ fn analyzeSwitchProng(
         prong_items,
         else_err_ty,
         validated_switch,
+        parsed_item_start,
     );
 
     const payload_inst = if (capture != .none) inst: {
@@ -12283,6 +12313,7 @@ fn analyzeSwitchCaptures(
     prong_items: SwitchProngItems,
     else_err_ty: ?Type,
     validated_switch: *const ValidatedSwitchBlock,
+    parsed_item_start: usize,
 ) CompileError!struct {
     payload_ref: Air.Inst.Ref,
     tag_ref: Air.Inst.Ref,
@@ -12334,6 +12365,7 @@ fn analyzeSwitchCaptures(
             capture_src,
             prong_items,
             validated_switch,
+            parsed_item_start,
         );
 
         const tag_ref: Air.Inst.Ref = tag_ref: {
@@ -12474,6 +12506,7 @@ fn analyzeSwitchPayloadCaptureTaggedUnion(
     capture_src: LazySrcLoc,
     prong_items: SwitchProngItems,
     validated_switch: *const ValidatedSwitchBlock,
+    parsed_item_start: usize,
 ) CompileError!Air.Inst.Ref {
     const pt = sema.pt;
     const zcu = pt.zcu;
@@ -12508,6 +12541,45 @@ fn analyzeSwitchPayloadCaptureTaggedUnion(
         if (!field_ty.eql(first_field_ty)) break false;
     } else true;
 
+    const item_srcs = item_srcs: {
+        if (same_types and !capture_by_ref) break :item_srcs null;
+
+        if (validated_switch.actual_item_counts.len != 0) {
+            var max: usize = 0;
+            for (validated_switch.actual_item_counts) |count| max += count;
+            const item_srcs = try sema.arena.alloc(?LazySrcLoc, max);
+
+            var total_index: usize = 0;
+            for (validated_switch.actual_item_counts[parsed_item_start..], 0..) |actual_count, parsed_item_index| {
+                for (0..actual_count) |_| {
+                    item_srcs[total_index] = .{
+                        .baseline = capture_src.baseline,
+                        .offset = .{ .switch_case_item = .{
+                            .switch_node_offset = switch_node_offset,
+                            .case_idx = capture_src.offset.switch_capture.case_idx,
+                            .item_idx = .{ .kind = .single, .value = @intCast(parsed_item_index) },
+                        } },
+                    };
+                    total_index += 1;
+                }
+            }
+            break :item_srcs item_srcs;
+        }
+
+        const item_srcs = try sema.arena.alloc(?LazySrcLoc, item_refs.len);
+        for (item_srcs, 0..) |*item_src, item_i| {
+            item_src.* = .{
+                .baseline = capture_src.baseline,
+                .offset = .{ .switch_case_item = .{
+                    .switch_node_offset = switch_node_offset,
+                    .case_idx = capture_src.offset.switch_capture.case_idx,
+                    .item_idx = .{ .kind = .single, .value = @intCast(item_i) },
+                } },
+            };
+        }
+        break :item_srcs item_srcs;
+    };
+
     const capture_ty: Type = capture_ty: {
         if (same_types) break :capture_ty first_field_ty;
 
@@ -12516,40 +12588,11 @@ fn analyzeSwitchPayloadCaptureTaggedUnion(
             field_ty.* = .fromInterned(union_obj.field_types.get(ip)[field_idx]);
         }
 
-        const item_srcs = try sema.arena.alloc(?LazySrcLoc, item_refs.len);
-        if (validated_switch.actual_item_counts.len != 0) {
-            var actual_index: u32 = 0;
-            for (validated_switch.actual_item_counts, 0..) |actual_count, parsed_item_index| {
-                for (0..actual_count) |_| {
-                    item_srcs[actual_index] = .{
-                        .baseline = capture_src.baseline,
-                        .offset = .{ .switch_case_item = .{
-                            .switch_node_offset = switch_node_offset,
-                            .case_idx = capture_src.offset.switch_capture.case_idx,
-                            .item_idx = .{ .kind = .single, .value = @intCast(parsed_item_index) },
-                        } },
-                    };
-                    actual_index += 1;
-                }
-            }
-        } else {
-            for (item_srcs, 0..) |*item_src, item_i| {
-                item_src.* = .{
-                    .baseline = capture_src.baseline,
-                    .offset = .{ .switch_case_item = .{
-                        .switch_node_offset = switch_node_offset,
-                        .case_idx = capture_src.offset.switch_capture.case_idx,
-                        .item_idx = .{ .kind = .single, .value = @intCast(item_i) },
-                    } },
-                };
-            }
-        }
-
         break :capture_ty sema.resolvePeerTypes(
             case_block,
             capture_src,
             .{ .types = item_types },
-            .{ .override = item_srcs },
+            .{ .override = item_srcs.? },
         ) catch |err| switch (err) {
             error.AlreadyReported => |e| {
                 if (sema.err) |msg| {
@@ -12572,23 +12615,11 @@ fn analyzeSwitchPayloadCaptureTaggedUnion(
                 field_ptr_ty.* = try operand_ptr_ty.fieldPtrType(field_index, pt);
             }
 
-            const item_srcs = try sema.arena.alloc(?LazySrcLoc, item_refs.len);
-            for (item_srcs, 0..) |*item_src, item_i| {
-                item_src.* = .{
-                    .baseline = capture_src.baseline,
-                    .offset = .{ .switch_case_item = .{
-                        .switch_node_offset = switch_node_offset,
-                        .case_idx = capture_src.offset.switch_capture.case_idx,
-                        .item_idx = .{ .kind = .single, .value = @intCast(item_i) },
-                    } },
-                };
-            }
-
             break :resolve sema.resolvePeerTypes(
                 case_block,
                 capture_src,
                 .{ .types = item_types },
-                .{ .override = item_srcs },
+                .{ .override = item_srcs.? },
             ) catch |err| switch (err) {
                 error.AlreadyReported => |e| {
                     if (sema.err) |msg| {
@@ -12661,7 +12692,7 @@ fn analyzeSwitchPayloadCaptureTaggedUnion(
                 .offset = .{ .switch_case_item = .{
                     .switch_node_offset = switch_node_offset,
                     .case_idx = capture_src.offset.switch_capture.case_idx,
-                    .item_idx = .{ .kind = .single, .value = @intCast(item_index) },
+                    .item_idx = .{ .kind = .single, .value = validated_switch.parsedItemIndex(parsed_item_start, item_index) },
                 } },
             };
 
