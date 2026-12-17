@@ -72,6 +72,19 @@ test.zig:4:9: note: 'error.Invalid1' not a member of destination error set
 #}
 
 #write test.zig {
+const E = error{ A, B };
+fn f(x: E!u8) u8 {
+    return x catch |err| switch (err) {
+        [&.{ error.Other }] => comptime unreachable,
+        else => 2,
+    };
+}
+export fn entry() u8 { return f(error.B); }
+#}
+#update
+#check errors ""
+
+#write test.zig {
 const a: [5] = 1;
 #}
 #update
@@ -108,6 +121,20 @@ test.zig:4:32: note: incompatible types: 'u8' and 'bool'
 test.zig:4:9: note: type 'u8' here
 test.zig:4:9: note: type 'bool' here
 #}
+
+#write test.zig {
+const E = error{ A, B, C };
+const items: []const E = &.{ error.A, error.B };
+fn f(x: E!u8) u8 {
+    return if (x) |*v| v.* else |err| switch (err) {
+        [items] => 1,
+        else => 2,
+    };
+}
+export fn entry() u8 { return f(error.B); }
+#}
+#update
+#check errors ""
 
 #write test.zig {
 export fn f(x: u8) u8 {
