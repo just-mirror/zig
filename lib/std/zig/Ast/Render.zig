@@ -734,7 +734,7 @@ fn renderExpression(r: *Render, node: Ast.Node.Index, space: Space) Error!void {
             }
         },
 
-        .grouped_expression, .switch_array => {
+        .grouped_expression => {
             const expr, const rparen = tree.nodeData(node).node_and_token;
             try ais.pushIndent(gpa, .normal);
             try renderToken(r, tree.nodeMainToken(node), .none); // lparen
@@ -951,6 +951,17 @@ fn renderExpression(r: *Render, node: Ast.Node.Index, space: Space) Error!void {
         .enum_literal => {
             try renderToken(r, tree.nodeMainToken(node) - 1, .none); // .
             return renderIdentifier(r, tree.nodeMainToken(node), space, .eagerly_unquote); // name
+        },
+
+        .switch_array => {
+            const expr, const rparen = tree.nodeData(node).node_and_token;
+            try ais.pushIndent(gpa, .normal);
+            const l_bracket = tree.nodeMainToken(node);
+            try renderToken(r, l_bracket, .none);
+            try renderToken(r, l_bracket + 1, .none);
+            try renderExpression(r, expr, .none);
+            ais.popIndent();
+            return renderToken(r, rparen, space);
         },
 
         .fn_decl => unreachable,
