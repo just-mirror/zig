@@ -10399,13 +10399,12 @@ fn analyzeSwitchBlock(
                     parsed_item_index += 1;
                 }
                 skip_case: {
+                    if (case.range_infos.len != 0) break :skip_case;
                     // This case might consist of errors which are not in the set
                     // we're switching on or it could be an array item that
                     // evaluated to no items. If so we have to skip it!
-
                     const item_refs = case_vals[case_val_idx..][0..item_count];
                     case_val_idx += item_refs.len;
-                    assert(case.range_infos.len == 0);
                     for (item_refs) |item_ref| {
                         if (sema.wantSwitchProngBodyAnalysis(item_ref, operand_ty, tagged_union_originally, err_set, prong_info.is_comptime_unreach)) {
                             break :skip_case;
@@ -10879,6 +10878,10 @@ fn finishSwitchBr(
             continue;
         }
 
+        // If there are no items and no ranges it means that a array item
+        // evaluated to an empty slice.
+        if (item_refs.len == 0 and range_refs.len == 0) continue;
+
         cases_len += 1;
         case_block.instructions.clearRetainingCapacity();
         case_block.error_return_trace_index = child_block.error_return_trace_index;
@@ -11060,7 +11063,7 @@ fn finishSwitchBr(
             try branch_hints.append(gpa, prong_hint);
 
             try cases_extra.ensureUnusedCapacity(gpa, @typeInfo(Air.SwitchBr.Case).@"struct".field_names.len +
-                (validated_switch.seen.enum_fields.len + 1 - zir_switch.totalItemsLen()) + // +1 because totalItemsLen includes the _
+                (validated_switch.seen.enum_fields.len + 1 - case_vals.len) + // +1 because case_vals.len includes the _
                 case_block.instructions.items.len);
             const extra_case = cases_extra.addManyAsArrayAssumeCapacity(
                 @typeInfo(Air.SwitchBr.Case).@"struct".field_names.len,
@@ -11200,8 +11203,8 @@ const ValidatedSwitchBlock = struct {
         var parsed_prong_item_index: u31 = 0;
         var this_prong_count: usize = 0;
         for (validated_switch.actual_item_counts[parsed_item_start..]) |count| {
-            if (actual_prong_item_index > this_prong_count) break;
             this_prong_count += count;
+            if (actual_prong_item_index < this_prong_count) break;
             parsed_prong_item_index += 1;
         }
         return parsed_prong_item_index;
@@ -11496,6 +11499,7 @@ fn validateSwitchBlock(
 
     const else_case = zir_switch.else_case orelse undefined;
 
+    var max_items = zir_switch.totalItemsLen();
     switch (item_ty.zigTypeTag(zcu)) {
         .@"enum" => {
             seen.enum_fields = try arena.alloc(?LazySrcLoc, item_ty.enumFieldCount(zcu));
@@ -11505,13 +11509,13 @@ fn validateSwitchBlock(
             // demand in `validateSwitchItem`.
         },
         .error_set => {
-            try seen.errors.ensureUnusedCapacity(arena, zir_switch.totalItemsLen());
+            try seen.errors.ensureUnusedCapacity(arena, max_items);
         },
         .int, .comptime_int, .@"union", .@"struct" => {
-            try seen.ranges.ensureUnusedCapacity(arena, zir_switch.totalItemsLen());
+            try seen.ranges.ensureUnusedCapacity(arena, max_items);
         },
         .enum_literal, .@"fn", .pointer, .type => {
-            try seen.sparse_values.ensureUnusedCapacity(arena, zir_switch.totalItemsLen());
+            try seen.sparse_values.ensureUnusedCapacity(arena, max_items);
         },
         .bool, .void => {},
 
@@ -11561,15 +11565,16 @@ fn validateSwitchBlock(
                 const arr_len: u32 = @intCast(item_arr.typeOf(zcu).arrayLen(zcu));
 
                 try case_vals.ensureTotalCapacity(arena, case_vals.capacity + arr_len);
+                max_items += arr_len;
                 switch (item_ty.zigTypeTag(zcu)) {
                     .error_set => {
-                        try seen.errors.ensureTotalCapacity(arena, seen.errors.capacity() + arr_len);
+                        try seen.errors.ensureTotalCapacity(arena, max_items);
                     },
                     .int, .comptime_int, .@"union", .@"struct" => {
-                        try seen.ranges.list.ensureTotalCapacity(arena, seen.ranges.list.capacity + arr_len);
+                        try seen.ranges.list.ensureTotalCapacity(arena, max_items);
                     },
                     .enum_literal, .@"fn", .pointer, .type => {
-                        try seen.sparse_values.ensureTotalCapacity(arena, seen.sparse_values.capacity() + arr_len);
+                        try seen.sparse_values.ensureTotalCapacity(arena, max_items);
                     },
                     else => {},
                 }
@@ -12561,9 +12566,7 @@ fn analyzeSwitchPayloadCaptureTaggedUnion(
         if (same_types and !capture_by_ref) break :item_srcs null;
 
         if (validated_switch.actual_item_counts.len != 0) {
-            var max: usize = 0;
-            for (validated_switch.actual_item_counts) |count| max += count;
-            const item_srcs = try sema.arena.alloc(?LazySrcLoc, max);
+            const item_srcs = try sema.arena.alloc(?LazySrcLoc, item_refs.len);
 
             var total_index: usize = 0;
             for (validated_switch.actual_item_counts[parsed_item_start..], 0..) |actual_count, parsed_item_index| {
@@ -12578,6 +12581,7 @@ fn analyzeSwitchPayloadCaptureTaggedUnion(
                     };
                     total_index += 1;
                 }
+                if (total_index == item_refs.len) break;
             }
             break :item_srcs item_srcs;
         }

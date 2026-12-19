@@ -2097,7 +2097,6 @@ fn parseTypeExpr(p: *Parse) Error!?Node.Index {
                         => return p.fail(.ptr_mod_on_array_child_type),
                         else => {},
                     }
-
                     const elem_type = try p.expectTypeExpr();
                     if (sentinel == null) {
                         return try p.addNode(.{

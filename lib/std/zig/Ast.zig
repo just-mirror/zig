@@ -3488,13 +3488,13 @@ pub const Node = struct {
         ///
         /// The `main_token` field is the `...` token.
         switch_range,
-        /// `[node]`.
+        /// `..[node]`.
         ///
         /// The `data` field is a `.node_and_token`:
         ///   1. a `Node.Index` to the sub-expression
         ///   2. a `TokenIndex` to the `]` token.
         ///
-        /// The `main_token` field is the `[` token.
+        /// The `main_token` field is the `..` token.
         switch_array,
         /// `while (a) b`,
         /// `while (a) |x| b`.

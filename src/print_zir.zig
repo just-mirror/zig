@@ -1790,7 +1790,7 @@ const Writer = struct {
                         try self.writeBracedDecl(stream, item_body);
                     },
                     .array => |body_len| {
-                        try stream.writeByte('[');
+                        try stream.writeAll("..[");
                         const item_body = self.code.bodySlice(extra_index, body_len);
                         extra_index += item_body.len;
                         try self.writeBracedDecl(stream, item_body);

@@ -1928,6 +1928,7 @@ test "switch array items OPV" {
         fn doTheTest() !void {
             try expect(check1(.a, false) == 2);
             try expect(check2(.a, false) == 2);
+            try expect(check3(0, false) == 2);
         }
 
         const E = enum { a };
@@ -1941,6 +1942,11 @@ test "switch array items OPV" {
             return loop: switch (x) {
                 ..[&.{}], .a => if (again) continue :loop .a else 2,
                 ..[&.{}], ..[&.{}] => 1,
+            };
+        }
+        fn check3(x: u0, again: bool) u8 {
+            return loop: switch (x) {
+                0...0 => if (again) continue :loop 0 else 2,
             };
         }
     };
@@ -1959,7 +1965,6 @@ test "switch array items error union" {
         }
 
         const E = error{ A, B, C };
-        const items: []const E = &.{ error.A, error.B };
         fn check(x: E!u8) u8 {
             return x catch |err| switch (err) {
                 ..[&.{ error.A, error.B }] => 1,

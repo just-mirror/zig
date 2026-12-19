@@ -228,7 +228,6 @@ export fn f(x: u16) u16 {
         else => 0,
     };
 }
-
 #}
 #update
 #check errors {
@@ -250,10 +249,34 @@ export fn f(x: u16) u16 {
         else => 0,
     };
 }
-
 #}
 #update
 #check errors {
 test.zig:10:16: error: evaluation exceeded 1000 backwards branches
 test.zig:10:16: note: use @setEvalBranchQuota() to raise the branch limit from 1000
 #}
+
+#write test.zig {
+const E = enum(u8) { a, b, _ };
+export fn f(e: E) u8 {
+  return switch (e) {
+      ..[&.{}], ..[&.{}], ..[&.{}] => 1,
+      _ => 2,
+      else => 3,
+  };
+}
+#}
+#update
+#check errors ""
+
+#write test.zig {
+export fn f(x: u8) u8 {
+  return switch (x) {
+      ..[&.{}] => 1,
+      0...0 => 2,
+      else => 3,
+  };
+}
+#}
+#update
+#check errors ""

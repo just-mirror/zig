@@ -7365,7 +7365,7 @@ fn switchExpr(
 
     const array_item_ri: ResultInfo = if (array_item_node.unwrap()) |array_node| ri: {
         const kind: Zir.Inst.SwitchArrayTy = .{
-            .ref = any_payload_is_ref or non_err_is_ref != .no,
+            .ref = any_payload_is_ref or (needs_non_err_handling and non_err_is_ref != .no),
             .error_union = needs_non_err_handling,
         };
         const slice_ty = try parent_gz.addExtendedPayloadSmall(.switch_array_ty, @backingInt(kind), Zir.Inst.UnNode{
