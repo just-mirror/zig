@@ -1421,7 +1421,6 @@ fn analyzeBodyInner(
                     .work_group_id      => try sema.zirWorkItem(          block, extended, extended.opcode),
                     .in_comptime        => try sema.zirInComptime(        block),
                     .closure_get        => try sema.zirClosureGet(        block, extended),
-                    .switch_array_ty    => try sema.zirSwitchArrayTy(     block, extended, inst),
 
                     .reify_slice_arg_ty        => try sema.zirReifySliceArgTy(      block, extended),
                     .reify_enum_value_slice_ty => try sema.zirReifyEnumValueSliceTy(block, extended),
@@ -9948,59 +9947,6 @@ fn zirSliceSentinelTy(sema: *Sema, block: *Block, inst: Zir.Inst.Index) CompileE
     return Air.internedToRef(sentinel_ty.toIntern());
 }
 
-fn zirSwitchArrayTy(
-    sema: *Sema,
-    block: *Block,
-    extended: Zir.Inst.Extended.InstData,
-    inst: Zir.Inst.Index,
-) CompileError!Air.Inst.Ref {
-    const pt = sema.pt;
-    const zcu = pt.zcu;
-    const ip = &zcu.intern_pool;
-    const extra = sema.code.extraData(Zir.Inst.UnNode, extended.operand).data;
-    const kind: Zir.Inst.SwitchArrayTy = @fromBackingInt(extended.small);
-
-    const zir_switch = sema.code.getSwitchBlock(@fromBackingInt(@backingInt(inst) + 2));
-    const operand_src = block.src(.{ .node_offset_switch_operand = zir_switch.switch_src_node_offset });
-
-    // Errors checked in `validateSwitchBlock`.
-    const item = sema.resolveInst(extra.operand);
-    const item_ty: Type = item_ty: {
-        const item_ty = sema.typeOf(item);
-        const actually_ref = kind.ref and item_ty.isSinglePointer(zcu);
-        const dereffed_ty = if (actually_ref) item_ty.childType(zcu) else item_ty;
-        if (actually_ref) try sema.ensureLayoutResolved(dereffed_ty, operand_src, .ptr_access);
-
-        if (kind.error_union and dereffed_ty.zigTypeTag(zcu) == .error_union) {
-            // Coercion to actual error set done in `validateSwitchBlock`.
-            break :item_ty .anyerror;
-        }
-
-        switch (dereffed_ty.zigTypeTag(zcu)) {
-            .@"union" => {
-                dereffed_ty.assertHasLayout(zcu);
-                const union_obj = ip.loadUnionType(dereffed_ty.toIntern());
-                if (union_obj.tag_usage == .tagged) {
-                    break :item_ty .fromInterned(union_obj.enum_tag_type);
-                }
-            },
-            // Coercion to actual error set done in `validateSwitchBlock`.
-            .error_set => break :item_ty .anyerror,
-            else => {},
-        }
-        break :item_ty dereffed_ty;
-    };
-
-    const slice_ty = try pt.ptrType(.{
-        .child = item_ty.toIntern(),
-        .flags = .{
-            .size = .slice,
-            .is_const = true,
-        },
-    });
-    return Air.internedToRef(slice_ty.toIntern());
-}
-
 fn zirSwitchBlockErrUnion(sema: *Sema, block: *Block, inst: Zir.Inst.Index) CompileError!Air.Inst.Ref {
     const pt = sema.pt;
     const zcu = pt.zcu;
@@ -10399,7 +10345,9 @@ fn analyzeSwitchBlock(
                     parsed_item_index += 1;
                 }
                 skip_case: {
+                    // Any valid range will contain the OPV.
                     if (case.range_infos.len != 0) break :skip_case;
+
                     // This case might consist of errors which are not in the set
                     // we're switching on or it could be an array item that
                     // evaluated to no items. If so we have to skip it!
@@ -11450,19 +11398,6 @@ fn validateSwitchBlock(
         return sema.fail(block, operand_src, "switch on type '{f}'", .{operand_ty.fmt(zcu)});
     };
 
-    const item_slice_ty: ?Type = ty: {
-        const maybe_switch_array_inst_index = @backingInt(switch_inst) - 2;
-        const tags = sema.code.instructions.items(.tag);
-        const datas = sema.code.instructions.items(.data);
-        if (tags[maybe_switch_array_inst_index] != .extended) break :ty null;
-        const extended = datas[maybe_switch_array_inst_index].extended;
-        if (extended.opcode != .switch_array_ty) break :ty null;
-        const switch_array_ty_index: Zir.Inst.Index = @fromBackingInt(maybe_switch_array_inst_index);
-        const ty_ref = sema.resolveInst(switch_array_ty_index.toRef());
-        break :ty ty_ref.toType();
-    };
-    const has_array_items = item_slice_ty != null;
-
     if (zir_switch.has_continue and !block.isComptime()) {
         if (operand_ty.comptimeOnly(zcu)) {
             // Even if the operand is comptime-known, this `switch` is runtime.
@@ -11481,8 +11416,7 @@ fn validateSwitchBlock(
     const has_under = zir_switch.has_under;
 
     var case_vals: std.ArrayList(Air.Inst.Ref) = try .initCapacity(arena, zir_switch.item_infos.len);
-    const actual_item_counts: []u32 = try arena.alloc(u32, if (has_array_items) zir_switch.item_infos.len else 0);
-    @memset(actual_item_counts, 1);
+    var actual_item_counts: []u32 = &.{}; // Allocated later if an array item is encountered.
 
     // Duplicate checking variables later also used for `inline else`.
     var seen: ValidatedSwitchBlock.Seen = .{
@@ -11525,6 +11459,7 @@ fn validateSwitchBlock(
     // Validate for duplicate items and invalid ranges.
     var case_it = zir_switch.iterateCases();
     var parsed_item_index: usize = 0;
+    var opt_item_slice_ty: ?Type = null;
     while (case_it.next()) |case| {
         const prong_info = case.prong_info;
         extra_index += prong_info.body_len;
@@ -11534,7 +11469,7 @@ fn validateSwitchBlock(
                 .case_idx = case.index,
                 .item_idx = .{ .kind = .single, .value = @intCast(item_i) },
             } });
-            if (item_info.unwrap() == .under) {
+            if (item_info == Zir.Inst.SwitchBlock.ItemInfo.unnamed) {
                 if (!operand_ty.isNonexhaustiveEnum(zcu)) return sema.failWithOwnedErrorMsg(block, msg: {
                     const msg = try sema.errMsg(
                         src,
@@ -11559,13 +11494,33 @@ fn validateSwitchBlock(
                 case_vals.appendAssumeCapacity(.none);
                 parsed_item_index += 1;
             } else if (item_info.unwrap() == .array) {
-                const item, extra_index = try sema.resolveSwitchItem(block, item_src, item_slice_ty.?, item_info, extra_index, switch_inst, prong_info.is_comptime_unreach);
+                const item_slice_ty = opt_item_slice_ty orelse ty: {
+                    const elem_ty: Type = if (item_ty.zigTypeTag(zcu) == .error_set)
+                        // Coercion to actual error set is done per array item.
+                        .anyerror
+                    else
+                        item_ty;
+
+                    const slice_ty = try pt.ptrType(.{
+                        .child = elem_ty.toIntern(),
+                        .flags = .{
+                            .size = .slice,
+                            .is_const = true,
+                        },
+                    });
+                    opt_item_slice_ty = slice_ty;
+
+                    actual_item_counts = try arena.alloc(u32, zir_switch.item_infos.len);
+                    @memset(actual_item_counts, 1);
+                    break :ty slice_ty;
+                };
+                const item, extra_index = try sema.resolveSwitchItem(block, item_src, item_slice_ty, item_info, extra_index, switch_inst, prong_info.is_comptime_unreach);
 
                 const item_arr = try sema.derefSliceAsArray(block, item_src, item.val, .{ .simple = .switch_item });
                 const arr_len: u32 = @intCast(item_arr.typeOf(zcu).arrayLen(zcu));
 
-                try case_vals.ensureTotalCapacity(arena, case_vals.capacity + arr_len);
                 max_items += arr_len;
+                try case_vals.ensureTotalCapacity(arena, max_items);
                 switch (item_ty.zigTypeTag(zcu)) {
                     .error_set => {
                         try seen.errors.ensureTotalCapacity(arena, max_items);
@@ -12817,7 +12772,6 @@ fn resolveSwitchItem(
 
     var end = extra_index;
     const uncoerced: Air.Inst.Ref, const uncoerced_ty: Type = uncoerced: switch (item_info.unwrap()) {
-        .under => unreachable, // caller must check this before calling us
         .enum_literal => |str_index| {
             const zir_str = sema.code.nullTerminatedString(str_index);
             const name = try ip.getOrPutString(gpa, io, pt.tid, zir_str, .no_embedded_nulls);

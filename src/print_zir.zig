@@ -722,15 +722,6 @@ const Writer = struct {
                 try stream.print("{t})) ", .{c_type});
                 try self.writeSrcNode(stream, src_node);
             },
-            .switch_array_ty => {
-                const kind: Zir.Inst.SwitchArrayTy = @fromBackingInt(extended.small);
-                const inst_data = self.code.extraData(Zir.Inst.UnNode, extended.operand).data;
-                if (kind.ref) try stream.writeAll("ref ");
-                if (kind.error_union) try stream.writeAll("error_union ");
-                try self.writeInstRef(stream, inst_data.operand);
-                try stream.writeAll(")) ");
-                try self.writeSrcNode(stream, inst_data.node);
-            },
         }
     }
 
@@ -1774,6 +1765,11 @@ const Writer = struct {
             for (case.item_infos, 0..) |item_info, i| {
                 if (i > 0) try stream.writeAll(", ");
 
+                if (item_info == Zir.Inst.SwitchBlock.ItemInfo.unnamed) {
+                    try stream.writeByte('_');
+                    continue;
+                }
+
                 switch (item_info.unwrap()) {
                     .enum_literal => |str_index| {
                         const str = self.code.nullTerminatedString(str_index);
@@ -1783,7 +1779,6 @@ const Writer = struct {
                         const str = self.code.nullTerminatedString(str_index);
                         try stream.print("\"error.{f}\"", .{std.zig.fmtString(str)});
                     },
-                    .under => try stream.writeByte('_'),
                     .body_len => |body_len| {
                         const item_body = self.code.bodySlice(extra_index, body_len);
                         extra_index += item_body.len;
@@ -1809,7 +1804,6 @@ const Writer = struct {
                         const str = self.code.nullTerminatedString(str_index);
                         try stream.print("\"error.{f}\"", .{std.zig.fmtString(str)});
                     },
-                    .under => unreachable, // '_..._' is not allowed
                     .body_len => |body_len| {
                         const item_body = self.code.bodySlice(extra_index, body_len);
                         extra_index += item_body.len;
@@ -1827,7 +1821,6 @@ const Writer = struct {
                         const str = self.code.nullTerminatedString(str_index);
                         try stream.print("\"error.{f}\"", .{std.zig.fmtString(str)});
                     },
-                    .under => unreachable, // '_..._' is not allowed
                     .body_len => |body_len| {
                         const item_body = self.code.bodySlice(extra_index, body_len);
                         extra_index += item_body.len;

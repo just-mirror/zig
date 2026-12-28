@@ -7363,18 +7363,6 @@ fn switchExpr(
     else
         try expr(parent_gz, scope, operand_ri, operand_node);
 
-    const array_item_ri: ResultInfo = if (array_item_node.unwrap()) |array_node| ri: {
-        const kind: Zir.Inst.SwitchArrayTy = .{
-            .ref = any_payload_is_ref or (needs_non_err_handling and non_err_is_ref != .no),
-            .error_union = needs_non_err_handling,
-        };
-        const slice_ty = try parent_gz.addExtendedPayloadSmall(.switch_array_ty, @backingInt(kind), Zir.Inst.UnNode{
-            .node = parent_gz.nodeIndexToRelative(array_node),
-            .operand = raw_operand,
-        });
-        break :ri .{ .rl = .{ .coerced_ty = slice_ty } };
-    } else undefined;
-
     // Sema expects a dbg_stmt immediately before any kind of switch_block inst.
     try emitDbgStmtForceCurrentIndex(parent_gz, operand_lc);
     // This gets added to the parent block later, after the item expressions.
@@ -7644,13 +7632,13 @@ fn switchExpr(
                         break :blk .wrap(.{ .error_value = str_index });
                     },
                     else => |tag| if (value.toOptional() == underscore_node) {
-                        break :blk .wrap(.under);
+                        break :blk .unnamed;
                     } else {
                         scratch_scope.instructions_top = parent_gz.instructions.items.len;
                         defer scratch_scope.unstack();
 
                         const item_result = if (tag == .switch_array)
-                            try expr(&scratch_scope, scope, array_item_ri, tree.nodeData(item).node_and_token[0])
+                            try fullBodyExpr(&scratch_scope, scope, item_ri, tree.nodeData(item).node_and_token[0], .normal)
                         else
                             try fullBodyExpr(&scratch_scope, scope, item_ri, item, .normal);
                         if (!scratch_scope.endsWithNoReturn()) {

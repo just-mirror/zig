@@ -2205,10 +2205,6 @@ pub const Inst = struct {
         /// Implements the `@deprecated` builtin.
         /// `operand` is `src_node: Ast.Node.Offset`.
         deprecated,
-        /// Creates a slice type based on the type of its operand.
-        /// `operand` is payload index to `UnNode`.
-        /// `small` is an `Inst.SwitchArrayTy`.
-        switch_array_ty,
 
         pub const InstData = struct {
             opcode: Extended,
@@ -3450,13 +3446,14 @@ pub const Inst = struct {
 
         pub const ItemInfo = bitpack struct(u32) {
             kind: ItemInfo.Kind,
-            data: u29,
+            data: u30,
 
-            pub const Kind = enum(u3) {
+            pub const unnamed: ItemInfo = @fromBackingInt(std.math.maxInt(u32));
+
+            pub const Kind = enum(u2) {
                 enum_literal,
                 error_value,
                 body_len,
-                under,
                 array,
             };
 
@@ -3464,7 +3461,6 @@ pub const Inst = struct {
                 enum_literal: Zir.NullTerminatedString,
                 error_value: Zir.NullTerminatedString,
                 body_len: u32,
-                under,
                 array: u32,
             };
 
@@ -3473,7 +3469,6 @@ pub const Inst = struct {
                     .enum_literal => |str_index| @backingInt(str_index),
                     .error_value => |str_index| @backingInt(str_index),
                     .body_len => |body_len| body_len,
-                    .under => 0,
                     .array => |body_len| body_len,
                 };
                 return .{ .kind = unwrapped, .data = @intCast(data_uncasted) };
@@ -3484,12 +3479,12 @@ pub const Inst = struct {
                     .enum_literal => .{ .enum_literal = @fromBackingInt(@intCast(item_info.data)) },
                     .error_value => .{ .error_value = @fromBackingInt(@intCast(item_info.data)) },
                     .body_len => .{ .body_len = item_info.data },
-                    .under => .under,
                     .array => .{ .array = item_info.data },
                 };
             }
 
             pub fn bodyLen(item_info: ItemInfo) ?u32 {
+                if (item_info == ItemInfo.unnamed) return null;
                 return switch (item_info.kind) {
                     .body_len, .array => item_info.data,
                     else => null,
@@ -3679,12 +3674,6 @@ pub const Inst = struct {
     pub const InplaceOp = enum(u16) {
         add_eq,
         sub_eq,
-    };
-
-    pub const SwitchArrayTy = bitpack struct(u16) {
-        ref: bool,
-        error_union: bool,
-        _: u14 = 0,
     };
 
     /// Trailing:
@@ -4480,7 +4469,6 @@ fn findTrackableInner(
                 .work_group_id,
                 .work_group_size,
                 .work_item_id,
-                .switch_array_ty,
                 => return,
 
                 // `@TypeOf` has a body.
