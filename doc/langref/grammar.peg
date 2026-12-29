@@ -292,7 +292,7 @@ SwitchCase
     <- SwitchItem (COMMA SwitchItem)* COMMA?
      / KEYWORD_else
 
-SwitchItem <- DOT2 LBRACKET Expr RBRACKET / !DOT2 Expr (DOT3 Expr)?
+SwitchItem <- COLON LBRACKET Expr RBRACKET / !COLON Expr (DOT3 Expr)?
 
 # For specific
 ForArgumentsList <- ForItem (COMMA ForItem)* COMMA?

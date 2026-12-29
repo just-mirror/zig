@@ -2337,11 +2337,11 @@ const Parser = struct {
         defer p.depths[def_index] -= 1;
         return blk_0: {
             const pos_0 = p.i;
-            if (try p.parseDOT2() and try p.parseLBRACKET() and try p.parseExpr() and try p.parseRBRACKET()) break :blk_0 true;
+            if (try p.parseCOLON() and try p.parseLBRACKET() and try p.parseExpr() and try p.parseRBRACKET()) break :blk_0 true;
             p.i = pos_0;
             if (blk_1: {
                 const pos_1 = p.i;
-                const match_1 = try p.parseDOT2();
+                const match_1 = try p.parseCOLON();
                 p.i = pos_1;
                 break :blk_1 !match_1;
             } and try p.parseExpr() and (blk_3: {

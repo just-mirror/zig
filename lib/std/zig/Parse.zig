@@ -3084,7 +3084,7 @@ fn parseSwitchProng(p: *Parse) !?Node.Index {
 }
 
 fn parseSwitchItem(p: *Parse) !?Node.Index {
-    if (p.eatToken(.ellipsis2)) |token| {
+    if (p.eatToken(.colon)) |token| {
         _ = try p.expectToken(.l_bracket);
         const expr = try p.expectExpr();
         const r_bracket = try p.expectToken(.r_bracket);

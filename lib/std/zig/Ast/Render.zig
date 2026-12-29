@@ -956,9 +956,9 @@ fn renderExpression(r: *Render, node: Ast.Node.Index, space: Space) Error!void {
         .switch_array => {
             const expr, const rparen = tree.nodeData(node).node_and_token;
             try ais.pushIndent(gpa, .normal);
-            const l_bracket = tree.nodeMainToken(node);
-            try renderToken(r, l_bracket, .none);
-            try renderToken(r, l_bracket + 1, .none);
+            const colon = tree.nodeMainToken(node);
+            try renderToken(r, colon, .none);
+            try renderToken(r, colon + 1, .none);
             try renderExpression(r, expr, .none);
             ais.popIndent();
             return renderToken(r, rparen, space);

@@ -7214,17 +7214,17 @@ test "zig fmt: switch array items" {
     try testTransform(
         \\test {
         \\switch (arg) {
-        \\    .. [foo] => { },
-        \\    .. [
-        \\bar], ..[
+        \\    : [foo] => { },
+        \\    : [
+        \\bar], :[
         \\    baz] => { }
         \\}
         \\}
     ,
         \\test {
         \\    switch (arg) {
-        \\        ..[foo] => {},
-        \\        ..[bar], ..[baz] => {},
+        \\        :[foo] => {},
+        \\        :[bar], :[baz] => {},
         \\    }
         \\}
         \\
@@ -7525,7 +7525,7 @@ test "recovery: switch array item" {
     try testError(
         \\export fn f(x: u8) u8 {
         \\    return switch (x) {
-        \\        ..[] => 1,
+        \\        :[] => 1,
         \\        else => 0,
         \\    };
         \\}
@@ -7537,7 +7537,7 @@ test "recovery: switch array item" {
     try testError(
         \\export fn f(x: u8) u8 {
         \\    return switch (x) {
-        \\        ..[&.{ 1, 2 }:missing] => 1,
+        \\        :[&.{ 1, 2 }:missing] => 1,
         \\        else => 0,
         \\    };
         \\}
@@ -7549,7 +7549,7 @@ test "recovery: switch array item" {
     try testError(
         \\export fn f(x: u8) u8 {
         \\    return switch (x) {
-        \\        ..[4]u8 => 1,
+        \\        :[4]u8 => 1,
         \\        else => 0,
         \\    };
         \\}
@@ -7561,7 +7561,7 @@ test "recovery: switch array item" {
     try testError(
         \\export fn f(x: u8) u8 {
         \\    return switch (x) {
-        \\        ..[4]... ..[3] => 1,
+        \\        :[4]... :[3] => 1,
         \\        else => 0,
         \\    };
         \\}
@@ -7573,7 +7573,7 @@ test "recovery: switch array item" {
     try testError(
         \\export fn f(x: u8) u8 {
         \\    return switch (x) {
-        \\        4 ... ..[3] => 1,
+        \\        4 ... :[3] => 1,
         \\        else => 0,
         \\    };
         \\}
