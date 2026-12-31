@@ -237,7 +237,7 @@ pub fn gen(smith: *Smith) TokenSmith {
     return t;
 }
 
-pub fn source(t: *TokenSmith) [:0]u8 {
+pub fn source(t: *const TokenSmith) [:0]const u8 {
     return t.source_buf[0..t.source_len :0];
 }
 

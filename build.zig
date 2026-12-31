@@ -871,6 +871,24 @@ pub fn build(b: *std.Build) !void {
         });
         maker_step.dependOn(&b.addInstallArtifact(maker_exe, .{}).step);
     }
+
+    const fuzz_compiler_mod = b.createModule(.{
+        .root_source_file = b.path("src/fuzz.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    fuzz_compiler_mod.addOptions("build_options", exe_options);
+    const fuzz_options = b.addOptions();
+    fuzz_options.addOption(?[]const u8, "llvm_dwarfdump", b.option(
+        []const u8,
+        "llvm-dwarfdump",
+        "path to llvm-dwarfdump binary",
+    ));
+    fuzz_compiler_mod.addOptions("fuzz_options", fuzz_options);
+    b.step("fuzz-compiler", "Run the compiler fuzz tests").dependOn(&b.addRunArtifact(b.addTest(.{
+        .root_module = fuzz_compiler_mod,
+        .filters = if (test_filters.len > 0) test_filters else &.{"fuzz.test.fuzz "},
+    })).step);
 }
 
 fn addWasiUpdateStep(b: *std.Build, version: [:0]const u8) !void {

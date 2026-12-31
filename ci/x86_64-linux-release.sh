@@ -82,8 +82,10 @@ stage3-release/bin/zig build install test docs \
   -Dlibc-test-path="$HOME/deps/libc-test-b95fe84"
 
 # Ensure that the fuzzer at least compiles.
-stage3-release/bin/zig build test-std --fuzz=1K -Dno-lib -Dfuzz-only -Doptimize=safe
-stage3-release/bin/zig build test-std --fuzz=1K -Dno-lib -Dfuzz-only -Doptimize=debug
+stage3-release/bin/zig build test-std --fuzz=1K -Dfuzz-only -Doptimize=safe
+stage3-release/bin/zig build test-std --fuzz=1K -Dfuzz-only -Doptimize=debug
+stage3-release/bin/zig build fuzz-compiler --fuzz=1K -Doptimize=safe \
+  -Dllvm-dwarfdump="$HOME/deps/lldb-zig/Release-0b868287c0/bin/llvm-dwarfdump"
 
 # Ensure that stage3 and stage4 are byte-for-byte identical.
 echo "If the following command fails, it means nondeterminism has been"

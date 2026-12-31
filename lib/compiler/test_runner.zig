@@ -272,6 +272,7 @@ fn mainTerminal(init: std.process.Init.Minimal) void {
 
     var leaks: usize = 0;
     for (test_fn_list, 0..) |test_fn, i| {
+        testing.environ = init.environ;
         testing.allocator_instance = .init(std.heap.page_allocator, .{
             .canary = 0xc3a701ba,
             .check_write_after_free = true,
@@ -285,7 +286,6 @@ fn mainTerminal(init: std.process.Init.Minimal) void {
             if (testing.allocator_instance.deinit() != 0) leaks += 1;
         }
         testing.log_level = .warn;
-        testing.environ = init.environ;
 
         const test_node = root_node.start(test_fn.name, 0);
         if (!have_tty) {
@@ -434,6 +434,8 @@ var fuzz_runner: if (builtin.fuzz) struct {
         fuzz_runner.server.serveU32Message(.fuzz_test_change, i) catch |e| switch (e) {
             error.WriteFailed => panic("failed to write to stdout: {t}", .{stdout_writer.err.?}),
         };
+
+        testing.environ = fuzz_runner.threaded_io.environ.process_environ;
 
         testing.allocator_instance = .init(std.heap.page_allocator, .{
             .canary = 0xc3a701ba,
